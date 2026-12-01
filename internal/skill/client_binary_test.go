@@ -21,7 +21,7 @@ func extractGeminiSkillPaths(data []byte) []string {
 	seen := make(map[string]struct{}, len(matches))
 	paths := make([]string, 0, len(matches))
 	for _, raw := range matches {
-		normalized := strings.Trim(strings.TrimPrefix(filepath.ToSlash(raw), "/"), "/")
+		normalized := strings.Trim(strings.ReplaceAll(raw, "\\", "/"), "/")
 		key := strings.ToLower(normalized)
 		if _, ok := seen[key]; ok {
 			continue
