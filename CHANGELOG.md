@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `internal/skill/client_binary_test.go` の `TestAntigravityBinarySkillPathMatch` が `agy` バイナリ内の先頭マッチのみを比較して文字列配置順に依存していた問題を修正し、全候補の中に定義パスが含まれることを検証するようにした（#451）。
 
+### Removed
+
+- CodeQL の既定セットアップ移行に伴い無効化された `.github/workflows/codeql.yml` を削除した（#450）。
+
 ## [2.46.0] - 2026-11-18
 
 ### Changed
