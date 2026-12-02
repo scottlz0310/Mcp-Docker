@@ -51,17 +51,28 @@ dry-run で登録対象を確認する場合：
 .\bin\mcp-docker.exe register --agent claude --dry-run
 ```
 
-**期待出力（バージョン）:**
+**期待出力（バージョン、ローカルビルド時）:**
 ```
-mcp-docker 2.9.1
+mcp-docker dev
 ```
 
 **期待出力（ヘルプ）:**
 ```
-mcp-docker は MCP Docker の補助ワークフローを管理します。
+mcp-docker は MCP Docker のスタック運用と補助ワークフローを管理します。
 
 使い方:
-  mcp-docker register [--agent <csv>|all] [--server <csv>|all] [--compose path] [--external path] [--interactive] [--yes] [--dry-run]
+  mcp-docker check-config  [--main] [--compose-file path] [--env-file path]
+  mcp-docker start         [--main] [--compose-file path] [--env-file path]
+  mcp-docker stop                   [--compose-file path] [--env-file path]
+  mcp-docker restart       [--main] [--compose-file path] [--env-file path]
+  mcp-docker pull          [--main] [--compose-file path] [--env-file path]
+  mcp-docker rotate-secret [--main] [--compose-file path] [--env-file path]
+  mcp-docker setup-tls
+  mcp-docker register [--agent <csv>|all] [--server <csv>|all] [--compose path] [--env-file path] [--external path] [--profile path] [--interactive] [--yes] [--dry-run] [--prune]
+  mcp-docker skill <list|status|install|uninstall> [--agent <csv>|all] [--skill <csv>|all] [--dry-run] [--yes] [--force]
+  mcp-docker instruction <configure|status|link|repair> [options]
+  mcp-docker reviewgate validate --record <path> --repo <owner/repository> --pr <number> --head-sha <sha>
+  mcp-docker conformance (--all [--env-file path] | --url <MCP endpoint>) [--token-env <環境変数名>] [--resource-uri <URI>] [--wait-for-update] [--require-no-buffering]
   mcp-docker version
   mcp-docker --version
   mcp-docker -v

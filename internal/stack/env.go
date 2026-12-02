@@ -103,6 +103,22 @@ func trimOuterQuotes(s string) string {
 	return s
 }
 
+// ValidateExplicitEnvFile は明示指定された .env ファイルが存在し、ディレクトリでないことを検証する。
+func ValidateExplicitEnvFile(path string) error {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return errors.New("--env-file には空でないファイルパスを指定してください")
+	}
+	info, err := os.Stat(trimmed)
+	if err != nil {
+		return fmt.Errorf("--env-file の読み込みに失敗しました (%s): %w", trimmed, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("--env-file にディレクトリは指定できません (%s)", trimmed)
+	}
+	return nil
+}
+
 // LoadDotEnvFile は .env ファイルを読み込む。ファイルが存在しない場合は空マップを返す。
 func LoadDotEnvFile(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)

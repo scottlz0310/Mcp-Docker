@@ -381,4 +381,69 @@ func TestRegisterDotEnvURLResolution(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("明示 --env-file が存在しない場合は各サブコマンドでエラーを返す", func(t *testing.T) {
+		dir := t.TempDir()
+		composePath := filepath.Join(dir, "docker-compose.yml")
+		externalPath := filepath.Join(dir, "mcp-external.yml")
+		if err := os.WriteFile(composePath, []byte(composeBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(externalPath, []byte("servers: []\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		missingEnv := filepath.Join(dir, "missing.env")
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{
+				name: "register --env-file 不在",
+				args: []string{"register", "--dry-run", "--agent", "claude", "--compose", composePath, "--external", externalPath, "--env-file", missingEnv},
+			},
+			{
+				name: "register --env-file 空文字",
+				args: []string{"register", "--dry-run", "--agent", "claude", "--compose", composePath, "--external", externalPath, "--env-file", ""},
+			},
+			{
+				name: "conformance --all --env-file 不在",
+				args: []string{"conformance", "--all", "--env-file", missingEnv},
+			},
+			{
+				name: "check-config --env-file 不在",
+				args: []string{"check-config", "--env-file", missingEnv},
+			},
+			{
+				name: "start --env-file 不在",
+				args: []string{"start", "--env-file", missingEnv},
+			},
+			{
+				name: "stop --env-file 不在",
+				args: []string{"stop", "--env-file", missingEnv},
+			},
+			{
+				name: "restart --env-file 不在",
+				args: []string{"restart", "--env-file", missingEnv},
+			},
+			{
+				name: "pull --env-file 不在",
+				args: []string{"pull", "--env-file", missingEnv},
+			},
+			{
+				name: "rotate-secret --env-file 不在",
+				args: []string{"rotate-secret", "--env-file", missingEnv},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var stdout, stderr bytes.Buffer
+				err := run(context.Background(), tc.args, &stdout, &stderr, strings.NewReader(""))
+				if err == nil || !strings.Contains(err.Error(), "--env-file") {
+					t.Fatalf("args=%v: err = %v, want --env-file error", tc.args, err)
+				}
+			})
+		}
+	})
 }

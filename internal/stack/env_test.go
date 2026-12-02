@@ -232,6 +232,40 @@ func TestGatewayEndpointURL(t *testing.T) {
 	}
 }
 
+func TestValidateExplicitEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	validFile := filepath.Join(dir, "custom.env")
+	if err := os.WriteFile(validFile, []byte("MCP_GATEWAY_PORT=8080\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		path    string
+		wantErr string
+	}{
+		{name: "存在するファイルは成功", path: validFile},
+		{name: "空文字はエラー", path: "   ", wantErr: "空でないファイルパス"},
+		{name: "存在しないパスはエラー", path: filepath.Join(dir, "missing.env"), wantErr: "--env-file の読み込みに失敗"},
+		{name: "ディレクトリ指定はエラー", path: dir, wantErr: "ディレクトリは指定できません"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateExplicitEnvFile(tc.path)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestResolvedEnvLookup(t *testing.T) {
 	dir := t.TempDir()
 	envPath := filepath.Join(dir, ".env")

@@ -172,6 +172,11 @@ func runConformance(ctx context.Context, args []string, stdout, stderr io.Writer
 				return fmt.Errorf("conformance: --all と --%s は同時に指定できません", disallowed)
 			}
 		}
+		if explicit["env-file"] {
+			if err := stack.ValidateExplicitEnvFile(envFile); err != nil {
+				return fmt.Errorf("conformance: %w", err)
+			}
+		}
 		resolvedEnv, err := stack.ResolveEnv(conformanceEnviron(), envFile, "")
 		if err != nil {
 			return fmt.Errorf("conformance: %w", err)
@@ -312,7 +317,11 @@ func runRegister(ctx context.Context, args []string, stdout, stderr io.Writer, s
 	}
 
 	envFile := strings.TrimSpace(opts.envFile)
-	if envFile == "" {
+	if explicit["env-file"] {
+		if err := stack.ValidateExplicitEnvFile(envFile); err != nil {
+			return err
+		}
+	} else {
 		envFile = filepath.Join(filepath.Dir(opts.composePath), stack.DefaultEnvFile)
 	}
 	resolvedEnv, err := stack.ResolveEnv(registerEnviron(), envFile, opts.composePath)

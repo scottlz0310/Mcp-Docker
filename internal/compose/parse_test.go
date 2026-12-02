@@ -398,6 +398,17 @@ func TestGatewayOriginsFromFile(t *testing.T) {
 		if len(origins) != len(want) || origins[0] != want[0] || origins[1] != want[1] {
 			t.Fatalf("origins = %v, want %v", origins, want)
 		}
+
+		// nil lookup は os.LookupEnv へフォールバックし、不在ファイルはエラーを返す
+		if _, err := LoadWithLookup(path, nil); err != nil {
+			t.Fatalf("LoadWithLookup(nil): %v", err)
+		}
+		if _, err := GatewayOriginsWithLookup(path, nil); err != nil {
+			t.Fatalf("GatewayOriginsWithLookup(nil): %v", err)
+		}
+		if _, err := LoadWithLookup(filepath.Join(t.TempDir(), "missing.yml"), lookup); err == nil {
+			t.Fatal("expected error for missing compose file in LoadWithLookup")
+		}
 	})
 }
 

@@ -20,6 +20,19 @@ func bindStackCommonFlags(fs *flag.FlagSet, opts *stackCommonFlags) {
 	fs.StringVar(&opts.envFile, "env-file", stack.DefaultEnvFile, "フォールバック読み込みする .env ファイル")
 }
 
+func validateExplicitStackFlags(fs *flag.FlagSet, opts stackCommonFlags) error {
+	explicitEnvFile := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "env-file" {
+			explicitEnvFile = true
+		}
+	})
+	if explicitEnvFile {
+		return stack.ValidateExplicitEnvFile(opts.envFile)
+	}
+	return nil
+}
+
 // newStackManager は CLI から使用する stack.Manager を生成する（テストで差し替え可能）。
 var newStackManager = func(opts stackCommonFlags, stdout, stderr io.Writer, stdin io.Reader) *stack.Manager {
 	return &stack.Manager{
@@ -47,6 +60,9 @@ func runCheckConfig(ctx context.Context, args []string, stdout, stderr io.Writer
 	if fs.NArg() != 0 {
 		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
 	}
+	if err := validateExplicitStackFlags(fs, common); err != nil {
+		return err
+	}
 
 	mgr := newStackManager(common, stdout, stderr, stdin)
 	return mgr.CheckConfig(ctx, stack.CheckOptions{Main: mainBuild})
@@ -67,6 +83,9 @@ func runStart(ctx context.Context, args []string, stdout, stderr io.Writer, stdi
 	if fs.NArg() != 0 {
 		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
 	}
+	if err := validateExplicitStackFlags(fs, common); err != nil {
+		return err
+	}
 
 	mgr := newStackManager(common, stdout, stderr, stdin)
 	return mgr.Start(ctx, stack.StartOptions{Main: mainBuild})
@@ -84,6 +103,9 @@ func runStop(ctx context.Context, args []string, stdout, stderr io.Writer, stdin
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
+	}
+	if err := validateExplicitStackFlags(fs, common); err != nil {
+		return err
 	}
 
 	mgr := newStackManager(common, stdout, stderr, stdin)
@@ -105,6 +127,9 @@ func runRestart(ctx context.Context, args []string, stdout, stderr io.Writer, st
 	if fs.NArg() != 0 {
 		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
 	}
+	if err := validateExplicitStackFlags(fs, common); err != nil {
+		return err
+	}
 
 	mgr := newStackManager(common, stdout, stderr, stdin)
 	return mgr.Restart(ctx, stack.StartOptions{Main: mainBuild})
@@ -125,6 +150,9 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer, stdin
 	if fs.NArg() != 0 {
 		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
 	}
+	if err := validateExplicitStackFlags(fs, common); err != nil {
+		return err
+	}
 
 	mgr := newStackManager(common, stdout, stderr, stdin)
 	return mgr.Pull(ctx, stack.PullOptions{Main: mainBuild})
@@ -144,6 +172,9 @@ func runRotateSecret(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
+	}
+	if err := validateExplicitStackFlags(fs, common); err != nil {
+		return err
 	}
 
 	mgr := newStackManager(common, stdout, stderr, stdin)
