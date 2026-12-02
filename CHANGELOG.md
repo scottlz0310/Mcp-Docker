@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- 未使用の `playwright-mcp` サービス定義、`mcp-gateway` の `ROUTE_PLAYWRIGHT` / `depends_on.playwright-mcp`、`internal/stack` および `Makefile` の Playwright 任意起動・`:main` フォールバック処理、`scripts/pull-playwright-main.sh` / `scripts/select-playwright-main-image.sh` を撤去し、現行の 3 サービス構成（`mcp-gateway` / `review-raven` / `thread-owl`）に整理した（#456）。
 - CodeQL の既定セットアップ移行に伴い無効化された `.github/workflows/codeql.yml` を削除した（#450）。
 
 ## [2.46.0] - 2026-11-18

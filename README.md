@@ -9,7 +9,7 @@ CLI（Claude CLI / GitHub Copilot CLI / Codex CLI / Antigravity CLI）
   ↓ HTTP  127.0.0.1:8080
 mcp-gateway  ← OAuth 2.0 認証・ルーティング
   ├── /mcp/review-raven    → review-raven        [OAuth 必須]
-  └── /mcp/playwright      → playwright-mcp      [auth=none・任意。既定では無効]
+  └── /mcp/thread-owl      → thread-owl          [OAuth 必須]
 ```
 
 ### 設計思想：認証の一元化
@@ -23,9 +23,9 @@ OAuth フローは mcp-gateway コンテナ内で完結するため、CLI の起
 |---|---|---|---|
 | `mcp-gateway` | `ghcr.io/scottlz0310/mcp-gateway:latest` | 8080（ホスト公開） | OAuth ゲートウェイ |
 | `review-raven` | `ghcr.io/scottlz0310/review-raven:main` | 8083（内部のみ） | 専用App名義のレビュー対応（reviewed-side） |
-| `playwright-mcp` | `mcr.microsoft.com/playwright/mcp:latest` | 8931（内部のみ） | ブラウザ操作（auth=none）。**任意で、既定では起動しない**（[有効にする手順](#playwright-mcpauthnone任意)） |
+| `thread-owl` | `ghcr.io/scottlz0310/thread-owl:latest` | 3000（内部のみ） | PR レビューキュー・レビュー投稿（reviewer-side） |
 
-`review-raven`・`playwright-mcp` はホストに直接公開されません。
+`review-raven`・`thread-owl` はホストに直接公開されません。
 すべて mcp-gateway（ポート 8080）経由でアクセスします。
 
 
@@ -119,8 +119,8 @@ make register-all          REGISTER_FLAGS=--yes
 `make register` は引数なしで `mcp-docker register` を呼び出し、TTY であれば agent と MCP サーバーを番号入力で複数選択できます。`--interactive`, `--agent`, `--server`, `--profile`, `--yes`, `--dry-run` のいずれかを `REGISTER_FLAGS` で渡した場合は **暗黙的な対話モードには入らず**、従来通りフラグの内容に従って実行します（`--interactive` 明示時はそのまま対話モードに入ります）。
 
 ```bash
-# 例: claude と antigravity に github / playwright だけ登録（非対話）
-make register REGISTER_FLAGS="--agent claude,antigravity --server github,playwright --yes"
+# 例: claude と antigravity に review-raven / thread-owl だけ登録（非対話）
+make register REGISTER_FLAGS="--agent claude,antigravity --server review-raven,thread-owl --yes"
 ```
 
 #### 登録プロファイル（agent ごとに登録するサーバーを宣言する）
@@ -332,7 +332,7 @@ mcp-docker instruction repair --yes
 | `make status` / `make status-gateway` | 全コンテナ状態一覧 |
 | `make logs` / `make logs-gateway` | mcp-gateway ログ表示 |
 | `make pull` / `make pull-gateway` | 全イメージ更新 |
-| `make pull-main` | mcp-gateway / review-raven / thread-owl の `:main` と、（`PLAYWRIGHT_MCP_ENABLED` 設定時のみ）playwright-mcp の `:main`（未公開時は `:latest`）を取得 |
+| `make pull-main` | mcp-gateway / review-raven / thread-owl の `:main` イメージを取得 |
 | `make start-main` | `make pull-main` で取得済みの開発版イメージで全サービス起動（pull なし） |
 | `make restart-main` | `make pull-main` で取得済みの開発版イメージで全サービス再起動（pull なし） |
 | `make health-check` | サービスのヘルスチェック |
@@ -365,7 +365,7 @@ mcp-docker instruction repair --yes
 | URL | サービス | 認証 |
 |---|---|---|
 | `http://127.0.0.1:8080/mcp/review-raven` | review-raven | OAuth 必須 |
-| `http://127.0.0.1:8080/mcp/playwright` | playwright-mcp（`PLAYWRIGHT_MCP_ENABLED=1` のときだけ公開） | なし |
+| `http://127.0.0.1:8080/mcp/thread-owl` | thread-owl | OAuth 必須 |
 | `http://127.0.0.1:8080/health` | mcp-gateway | なし |
 
 疎通確認：
@@ -396,36 +396,6 @@ legacy `initialize` の拒否、subscription notification、resource-bridge-cli 
 MCP_GATEWAY_PORT=18080
 make start-gateway
 ```
-
-
-## playwright-mcp（auth=none。任意）
-
-playwright-mcp は認証なしで利用できるブラウザ操作サービスです。MCP サーバーは、登録数が増えるほど攻撃面が広がり、tool 定義を常時ロードする CLI ではコンテキストも消費するため、**既定では起動せず、公開も登録もしません**。必要なときだけ有効にします。
-
-有効にするには、`.env` に次を設定します。
-
-```bash
-PLAYWRIGHT_MCP_ENABLED=1
-# make を使わずに docker compose を直接使う場合は、あわせて次も設定する（profile "playwright" を有効にする）
-COMPOSE_PROFILES=playwright
-```
-
-`PLAYWRIGHT_MCP_ENABLED` が設定されていると、`make start-gateway`・`make pull-gateway`・`make pull-main`・`make start-main` が playwright-mcp も扱い、mcp-gateway が `/mcp/playwright` を公開し、`mcp-docker register` が `playwright` を登録対象にします。**既定の登録プロファイル（`config/mcp-profiles.yml`）には載っていない**ため、載せたい agent を追記するか、`--server playwright` で指定してください。`/mcp/playwright` から直接接続できます：
-
-```json
-{
-  "mcpServers": {
-    "playwright-mcp": { "url": "http://127.0.0.1:8080/mcp/playwright" }
-  }
-}
-```
-
-**以前の環境（既定で起動していた）からの移行**:
-
-- 引き続き playwright-mcp を使う場合は、`.env` に `PLAYWRIGHT_MCP_ENABLED=1` を設定します。それ以外の操作は要りません。
-- 使わない場合は、`make stop-gateway` で停止してから `make start-gateway` で起動し直します。`make stop-gateway` は `--profile "*"` で停止するので、起動したままの playwright-mcp も止まります（`make start-gateway` だけでは止まりません）。
-- すでに agent に登録済みの `playwright` は、`--prune` を併用した登録で、削除候補になります（`ROUTE_PLAYWRIGHT` が空になり、定義から外れるため）。
-- 手元の `docker-compose.override.yml` に `ROUTE_PLAYWRIGHT: ""` を書いていた場合は、不要になります（残っていても害はありません）。
 
 ## Cloudflare Remote MCP（直接接続）
 
@@ -461,11 +431,9 @@ servers:
 
 | 環境変数 | 既定値 | 説明 |
 |---|---|---|
-| `GITHUB_MCP_GATEWAY_IMAGE` | `ghcr.io/scottlz0310/mcp-gateway:main` | ゲートウェイイメージ |
+| `GITHUB_MCP_GATEWAY_IMAGE` | `ghcr.io/scottlz0310/mcp-gateway:latest` | ゲートウェイイメージ |
 | `REVIEW_RAVEN_IMAGE` | `ghcr.io/scottlz0310/review-raven:main` | 専用App認証対応のreview-raven イメージ |
-| `PLAYWRIGHT_MCP_IMAGE` | `mcr.microsoft.com/playwright/mcp:latest` | 通常起動時のイメージ。`pull-main` / `start-main` の fallback にも使用 |
-| `PLAYWRIGHT_MCP_MAIN_IMAGE` | `mcr.microsoft.com/playwright/mcp:main` | `pull-main` が取得し、`start-main` がローカルにあれば起動する開発版イメージ |
-| `PLAYWRIGHT_MCP_FALLBACK_IMAGE` | `PLAYWRIGHT_MCP_IMAGE` または `mcr.microsoft.com/playwright/mcp:latest` | `pull-main` の fallback、および `start-main` で `:main` がローカルにない場合に使用するイメージ |
+| `THREAD_OWL_IMAGE` | `ghcr.io/scottlz0310/thread-owl:latest` | thread-owl イメージ |
 
 ```bash
 REVIEW_RAVEN_IMAGE=ghcr.io/scottlz0310/review-raven:v0.12.0 make start-gateway

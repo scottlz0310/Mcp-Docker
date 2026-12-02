@@ -34,63 +34,6 @@ EOF
     chmod +x "$mock_path"
 }
 
-create_playwright_pull_mock() {
-    local mock_path="$1"
-    cat >"$mock_path" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-
-if [[ "${1:-}" != "compose" || "${2:-}" != "pull" || "${3:-}" != "playwright-mcp" ]]; then
-    echo "unexpected docker command: $*" >&2
-    exit 2
-fi
-
-printf 'image=%s\n' "${PLAYWRIGHT_MCP_IMAGE:-}" >>"${DOCKER_MOCK_LOG:?}"
-
-if [[ "${DOCKER_MOCK_PULL_MODE:-main}" == "missing-main" && "${PLAYWRIGHT_MCP_IMAGE:-}" == *":main" ]]; then
-    echo "failed to resolve reference \"${PLAYWRIGHT_MCP_IMAGE:-}\": not found" >&2
-    exit 1
-fi
-
-if [[ "${DOCKER_MOCK_PULL_MODE:-main}" == "error" ]]; then
-    echo "Error response from daemon: connection refused" >&2
-    exit 42
-fi
-
-echo "pulled ${PLAYWRIGHT_MCP_IMAGE:-}"
-EOF
-    chmod +x "$mock_path"
-}
-
-create_playwright_inspect_mock() {
-    local mock_path="$1"
-    cat >"$mock_path" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-
-if [[ "${1:-}" != "image" || "${2:-}" != "inspect" ]]; then
-    echo "unexpected docker command: $*" >&2
-    exit 2
-fi
-
-printf 'image=%s\n' "${3:-}" >>"${DOCKER_MOCK_LOG:?}"
-
-if [[ "${DOCKER_MOCK_INSPECT_MODE:-missing}" == "error" ]]; then
-    echo "Cannot connect to the Docker daemon" >&2
-    exit 125
-fi
-
-if [[ "${DOCKER_MOCK_INSPECT_IMAGE:-}" == "${3:-}" ]]; then
-    echo "inspected ${3:-}"
-    exit 0
-fi
-
-echo "Error: No such image: ${3:-}" >&2
-exit 1
-EOF
-    chmod +x "$mock_path"
-}
-
 @test "health-check.sh: スクリプトが存在し実行可能" {
     [ -f "${SCRIPTS_DIR}/health-check.sh" ]
     [ -x "${SCRIPTS_DIR}/health-check.sh" ]
@@ -124,133 +67,8 @@ EOF
     [[ "$output" =~ "mcp-gateway" ]]
 }
 
-@test "pull-playwright-main.sh: :main を取得できる場合は main を選択する" {
-    local mock_docker="${BATS_TEST_TMPDIR}/docker"
-    local mock_log="${BATS_TEST_TMPDIR}/docker.log"
-    local stderr_log="${BATS_TEST_TMPDIR}/stderr.log"
-    create_playwright_pull_mock "$mock_docker"
-
-    run env \
-        DOCKER_BIN="$mock_docker" \
-        DOCKER_MOCK_LOG="$mock_log" \
-        bash -c 'bash "$1" "$2" "$3" 2>"$4"' _ \
-        "${SCRIPTS_DIR}/pull-playwright-main.sh" \
-        "mcr.microsoft.com/playwright/mcp:main" \
-        "mcr.microsoft.com/playwright/mcp:latest" \
-        "$stderr_log"
-
-    [ "$status" -eq 0 ]
-    [ "$output" = "mcr.microsoft.com/playwright/mcp:main" ]
-    grep -Fx 'image=mcr.microsoft.com/playwright/mcp:main' "$mock_log"
-}
-
-@test "pull-playwright-main.sh: :main の manifest 未公開時は latest にフォールバックする" {
-    local mock_docker="${BATS_TEST_TMPDIR}/docker"
-    local mock_log="${BATS_TEST_TMPDIR}/docker.log"
-    local stderr_log="${BATS_TEST_TMPDIR}/stderr.log"
-    create_playwright_pull_mock "$mock_docker"
-
-    run env \
-        DOCKER_BIN="$mock_docker" \
-        DOCKER_MOCK_LOG="$mock_log" \
-        DOCKER_MOCK_PULL_MODE=missing-main \
-        bash -c 'bash "$1" "$2" "$3" 2>"$4"' _ \
-        "${SCRIPTS_DIR}/pull-playwright-main.sh" \
-        "mcr.microsoft.com/playwright/mcp:main" \
-        "mcr.microsoft.com/playwright/mcp:latest" \
-        "$stderr_log"
-
-    [ "$status" -eq 0 ]
-    [ "$output" = "mcr.microsoft.com/playwright/mcp:latest" ]
-    grep -Fx 'image=mcr.microsoft.com/playwright/mcp:main' "$mock_log"
-    grep -Fx 'image=mcr.microsoft.com/playwright/mcp:latest' "$mock_log"
-    grep -F 'manifest が公開されていない' "$stderr_log"
-}
-
-@test "pull-playwright-main.sh: manifest 未公開以外のエラーは伝播する" {
-    local mock_docker="${BATS_TEST_TMPDIR}/docker"
-    local mock_log="${BATS_TEST_TMPDIR}/docker.log"
-    local stderr_log="${BATS_TEST_TMPDIR}/stderr.log"
-    create_playwright_pull_mock "$mock_docker"
-
-    run env \
-        DOCKER_BIN="$mock_docker" \
-        DOCKER_MOCK_LOG="$mock_log" \
-        DOCKER_MOCK_PULL_MODE=error \
-        bash -c 'bash "$1" "$2" "$3" 2>"$4"' _ \
-        "${SCRIPTS_DIR}/pull-playwright-main.sh" \
-        "mcr.microsoft.com/playwright/mcp:main" \
-        "mcr.microsoft.com/playwright/mcp:latest" \
-        "$stderr_log"
-
-    [ "$status" -eq 42 ]
-    [ "$(wc -l <"$mock_log")" -eq 1 ]
-    grep -F 'fallback は行いません' "$stderr_log"
-}
-
-@test "select-playwright-main-image.sh: ローカルに main があれば main を選択する" {
-    local mock_docker="${BATS_TEST_TMPDIR}/docker"
-    local mock_log="${BATS_TEST_TMPDIR}/docker.log"
-    create_playwright_inspect_mock "$mock_docker"
-
-    run env \
-        DOCKER_BIN="$mock_docker" \
-        DOCKER_MOCK_LOG="$mock_log" \
-        DOCKER_MOCK_INSPECT_IMAGE="mcr.microsoft.com/playwright/mcp:main" \
-        bash "${SCRIPTS_DIR}/select-playwright-main-image.sh" \
-        "mcr.microsoft.com/playwright/mcp:main" \
-        "mcr.microsoft.com/playwright/mcp:latest"
-
-    [ "$status" -eq 0 ]
-    [ "$output" = "mcr.microsoft.com/playwright/mcp:main" ]
-    [ "$(wc -l <"$mock_log")" -eq 1 ]
-}
-
-@test "select-playwright-main-image.sh: main がなければローカル fallback を選択する" {
-    local mock_docker="${BATS_TEST_TMPDIR}/docker"
-    local mock_log="${BATS_TEST_TMPDIR}/docker.log"
-    create_playwright_inspect_mock "$mock_docker"
-
-    run env \
-        DOCKER_BIN="$mock_docker" \
-        DOCKER_MOCK_LOG="$mock_log" \
-        DOCKER_MOCK_INSPECT_IMAGE="mcr.microsoft.com/playwright/mcp:latest" \
-        bash "${SCRIPTS_DIR}/select-playwright-main-image.sh" \
-        "mcr.microsoft.com/playwright/mcp:main" \
-        "mcr.microsoft.com/playwright/mcp:latest"
-
-    [ "$status" -eq 0 ]
-    [ "$output" = "mcr.microsoft.com/playwright/mcp:latest" ]
-    [ "$(wc -l <"$mock_log")" -eq 2 ]
-}
-
-@test "select-playwright-main-image.sh: Docker daemon エラーは fallback せず伝播する" {
-    local mock_docker="${BATS_TEST_TMPDIR}/docker"
-    local mock_log="${BATS_TEST_TMPDIR}/docker.log"
-    create_playwright_inspect_mock "$mock_docker"
-
-    run env \
-        DOCKER_BIN="$mock_docker" \
-        DOCKER_MOCK_LOG="$mock_log" \
-        DOCKER_MOCK_INSPECT_MODE=error \
-        bash "${SCRIPTS_DIR}/select-playwright-main-image.sh" \
-        "mcr.microsoft.com/playwright/mcp:main" \
-        "mcr.microsoft.com/playwright/mcp:latest"
-
-    [ "$status" -eq 125 ]
-    [ "$(wc -l <"$mock_log")" -eq 1 ]
-}
-
-@test "Makefile: pull-main は PLAYWRIGHT_MCP_ENABLED があれば Playwright の main/fallback resolver を呼び出す" {
-    run env PLAYWRIGHT_MCP_ENABLED=1 make -C "${PROJECT_ROOT}" -o check-compose-config --dry-run pull-main
-
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"pull-playwright-main.sh"* ]]
-    [[ "$output" == *"mcr.microsoft.com/playwright/mcp:main"* ]]
-}
-
-@test "Makefile: pull-main は PLAYWRIGHT_MCP_ENABLED が未設定なら Playwright を取得しない" {
-    run env -u PLAYWRIGHT_MCP_ENABLED make -C "${PROJECT_ROOT}" -o check-compose-config --dry-run pull-main
+@test "Makefile: pull-main は 3 サービスの :main イメージを取得する" {
+    run make -C "${PROJECT_ROOT}" -o check-compose-config --dry-run pull-main
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"docker compose pull mcp-gateway review-raven thread-owl"* ]]
@@ -258,39 +76,24 @@ EOF
 }
 
 # check-github-app-config は秘密情報（.env、秘密鍵）を要求するため、-o で再生成の対象から外して dry-run する
-@test "Makefile: start-gateway は PLAYWRIGHT_MCP_ENABLED が未設定なら playwright-mcp を起動しない" {
-    run env -u PLAYWRIGHT_MCP_ENABLED make -C "${PROJECT_ROOT}" -o check-github-app-config --dry-run start-gateway
+@test "Makefile: start-gateway は 3 サービスを起動する" {
+    run make -C "${PROJECT_ROOT}" -o check-github-app-config --dry-run start-gateway
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"up -d --remove-orphans review-raven thread-owl mcp-gateway"* ]]
-    [[ "$output" != *"playwright-mcp"* ]]
-}
-
-@test "Makefile: start-gateway は PLAYWRIGHT_MCP_ENABLED があれば playwright-mcp も起動する" {
-    run env PLAYWRIGHT_MCP_ENABLED=1 make -C "${PROJECT_ROOT}" -o check-github-app-config --dry-run start-gateway
-
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"up -d --remove-orphans review-raven thread-owl mcp-gateway playwright-mcp"* ]]
-}
-
-@test "Makefile: start-main は PLAYWRIGHT_MCP_ENABLED が未設定なら Playwright のイメージ選択も起動もしない" {
-    run env -u PLAYWRIGHT_MCP_ENABLED make -C "${PROJECT_ROOT}" -o check-github-app-config --dry-run start-main
-
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"--pull never"* ]]
     [[ "$output" != *"playwright"* ]]
 }
 
-@test "Makefile: start-main は PLAYWRIGHT_MCP_ENABLED があればローカルイメージ選択を経て playwright-mcp も起動する" {
-    run env PLAYWRIGHT_MCP_ENABLED=1 make -C "${PROJECT_ROOT}" -o check-github-app-config --dry-run start-main
+@test "Makefile: start-main は pull せず 3 サービスを起動する" {
+    run make -C "${PROJECT_ROOT}" -o check-github-app-config --dry-run start-main
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"select-playwright-main-image.sh"* ]]
     [[ "$output" == *"--pull never"* ]]
-    [[ "$output" == *"mcp-gateway playwright-mcp"* ]]
+    [[ "$output" == *"review-raven thread-owl mcp-gateway"* ]]
+    [[ "$output" != *"playwright"* ]]
 }
 
-# 無効にした（profile が非アクティブな）playwright-mcp が起動したまま残っていても、停止・削除の対象にする
+# 旧構成の残存コンテナを含めて停止・削除の対象にする
 @test "Makefile: stop-gateway・rotate-secret・clean-docker の down は全 profile を対象にする" {
     run make -C "${PROJECT_ROOT}" --dry-run stop-gateway
 
@@ -302,15 +105,6 @@ EOF
     [ "$status" -eq 0 ]
     [[ "$output" == *'docker compose --profile "*" down'* ]]
     [[ "$output" != *"docker compose down"* ]]
-}
-
-@test "Makefile: start-main は pull せずローカルイメージ選択を呼び出す" {
-    run sed -n '/^start-main:/,/^\.PHONY: restart-main/p' "${PROJECT_ROOT}/Makefile"
-
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"select-playwright-main-image.sh"* ]]
-    [[ "$output" == *"--pull never"* ]]
-    [[ "$output" != *"pull-playwright-main.sh"* ]]
 }
 
 @test "health-check.sh: curl_insecure_ok が -k 付与を localhost / 127.0.0.1 に限定する" {

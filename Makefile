@@ -49,8 +49,6 @@ ifneq (,$(wildcard .env))
   MCP_GATEWAY_PORT             ?= $(call ENV_GET,MCP_GATEWAY_PORT)
   MCP_GATEWAY_PUBLIC_URL       ?= $(call ENV_GET,MCP_GATEWAY_PUBLIC_URL)
   MCP_GATEWAY_BASE_URL         ?= $(call ENV_GET,MCP_GATEWAY_BASE_URL)
-  PLAYWRIGHT_MCP_IMAGE         ?= $(call ENV_GET,PLAYWRIGHT_MCP_IMAGE)
-  PLAYWRIGHT_MCP_ENABLED       ?= $(call ENV_GET,PLAYWRIGHT_MCP_ENABLED)
   REVIEW_RAVEN_GITHUB_APP_ID   ?= $(call ENV_GET,REVIEW_RAVEN_GITHUB_APP_ID)
   REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID ?= $(call ENV_GET,REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID)
   REVIEW_RAVEN_GITHUB_APP_OWNER ?= $(call ENV_GET,REVIEW_RAVEN_GITHUB_APP_OWNER)
@@ -64,13 +62,8 @@ ifeq ($(strip $(OAUTH_CLIENT_SECRET)),)
   OAUTH_CLIENT_SECRET := $(or $(GITHUB_MCP_CLIENT_SECRET),$(GITHUB_CLIENT_SECRET))
 endif
 # 子プロセス（docker compose / mcp-docker register）に確実に渡す
-export OAUTH_CLIENT_ID OAUTH_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET MCP_GATEWAY_PORT MCP_GATEWAY_PUBLIC_URL MCP_GATEWAY_BASE_URL PLAYWRIGHT_MCP_ENABLED
+export OAUTH_CLIENT_ID OAUTH_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET MCP_GATEWAY_PORT MCP_GATEWAY_PUBLIC_URL MCP_GATEWAY_BASE_URL
 export REVIEW_RAVEN_GITHUB_APP_ID REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID REVIEW_RAVEN_GITHUB_APP_OWNER REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64 REVIEW_RAVEN_PROXY_SECRET
-
-# playwright-mcp は任意（既定では起動しない。.env の PLAYWRIGHT_MCP_ENABLED=1 で有効にする）。
-# 有効なときだけ、サービス名を明示して起動し、pull の対象にも加える（docker-compose.yml の profile "playwright"）。
-PLAYWRIGHT_SERVICE := $(if $(strip $(PLAYWRIGHT_MCP_ENABLED)),playwright-mcp)
-PLAYWRIGHT_PROFILE := $(if $(strip $(PLAYWRIGHT_MCP_ENABLED)),--profile playwright)
 
 .DEFAULT_GOAL := help
 
@@ -95,15 +88,15 @@ check-github-app-config:
 check-compose-config: check-github-app-config ## 秘密値を表示せず標準Composeと資格情報を検証
 	@docker compose config --quiet
 
+# --remove-orphans: 旧構成のコンテナなど compose 定義外の残存コンテナを除去
 .PHONY: start-gateway
 start-gateway: check-compose-config ## 全サービスを mcp-gateway 経由で起動（127.0.0.1:8080）
-	# --remove-orphans: リネーム前の copilot-review-mcp など compose 定義外の旧コンテナを除去
-	docker compose up -d --remove-orphans review-raven thread-owl mcp-gateway $(PLAYWRIGHT_SERVICE)
+	docker compose up -d --remove-orphans review-raven thread-owl mcp-gateway
 	@echo "Started mcp-gateway endpoint: $(or $(MCP_GATEWAY_PUBLIC_URL),$(MCP_GATEWAY_BASE_URL),http://127.0.0.1:$(or $(MCP_GATEWAY_PORT),8080))"
 
+# --profile "*": 旧構成の残存コンテナを含め全サービスを停止する
 .PHONY: stop-gateway
 stop-gateway: ## 全サービスを停止
-	# --profile "*": 無効にした（profile が非アクティブな）playwright-mcp が残っていても、あわせて停止する
 	docker compose --profile "*" down
 
 .PHONY: restart-gateway
@@ -150,7 +143,7 @@ mcp-conformance-review-raven: $(MCP_DOCKER) ## review-raven route のdiscovery/s
 
 .PHONY: pull-gateway
 pull-gateway: check-compose-config ## 全サービスの Docker イメージを取得
-	docker compose $(PLAYWRIGHT_PROFILE) pull
+	docker compose pull
 
 # 後方互換エイリアス
 .PHONY: stop
@@ -172,15 +165,12 @@ status: status-gateway ## 全サービスの状態確認（status-gateway のエ
 # docker-compose.yml のデフォルトは :latest（mcp-gateway v0.9.0 で builtin AS / TLS 終端とも収録済み）。
 # mcp-gateway / review-raven / thread-owl の :latest はリリース時のみ更新されるため、
 # リリース前の最新 main ブランチビルドを使いたい場合はこれらのターゲットを使用する。
-# playwright-mcp は :main が公開されていない場合に通常の :latest へフォールバックする。
 # start-main は pull を行わず、pull-main で取得済みのローカルイメージを起動する。
 # ?= により環境変数・make コマンドライン引数での上書きが可能
 # 例: make pull-main MCP_GATEWAY_MAIN_IMAGE=ghcr.io/scottlz0310/mcp-gateway:edge
 MCP_GATEWAY_MAIN_IMAGE        ?= ghcr.io/scottlz0310/mcp-gateway:main
 REVIEW_RAVEN_MAIN_IMAGE       ?= ghcr.io/scottlz0310/review-raven:main
 THREAD_OWL_MAIN_IMAGE         ?= ghcr.io/scottlz0310/thread-owl:main
-PLAYWRIGHT_MCP_MAIN_IMAGE     ?= mcr.microsoft.com/playwright/mcp:main
-PLAYWRIGHT_MCP_FALLBACK_IMAGE ?= $(or $(PLAYWRIGHT_MCP_IMAGE),mcr.microsoft.com/playwright/mcp:latest)
 
 # 内部連携を有効にしているとき、compose は thread-owl のイメージの明示を要求する（docker-compose.yml の image）。
 # main 系ターゲットは、前提の設定検証（check-compose-config）にも同じ main イメージを渡す。
@@ -192,9 +182,6 @@ pull-main: check-compose-config ## 最新開発版イメージを取得（リリ
 	REVIEW_RAVEN_IMAGE=$(REVIEW_RAVEN_MAIN_IMAGE) \
 	THREAD_OWL_IMAGE=$(THREAD_OWL_MAIN_IMAGE) \
 	docker compose pull mcp-gateway review-raven thread-owl
-ifneq ($(strip $(PLAYWRIGHT_MCP_ENABLED)),)
-	"$(BASH_CMD)" ./scripts/pull-playwright-main.sh "$(PLAYWRIGHT_MCP_MAIN_IMAGE)" "$(PLAYWRIGHT_MCP_FALLBACK_IMAGE)"
-endif
 ifeq ($(OS),Windows_NT)
 	@echo $$'\u2713 \u958b\u767a\u7248\u30a4\u30e1\u30fc\u30b8\u3092\u53d6\u5f97\u3057\u307e\u3057\u305f\u3002\u8d77\u52d5: make start-main'
 else
@@ -203,19 +190,10 @@ endif
 
 .PHONY: start-main
 start-main: check-compose-config ## pull-main で取得済みの開発版イメージで全サービスを起動
-ifneq ($(strip $(PLAYWRIGHT_MCP_ENABLED)),)
-	@playwright_image=$$("$(BASH_CMD)" ./scripts/select-playwright-main-image.sh "$(PLAYWRIGHT_MCP_MAIN_IMAGE)" "$(PLAYWRIGHT_MCP_FALLBACK_IMAGE)") || { status=$$?; exit "$$status"; }; \
-	GITHUB_MCP_GATEWAY_IMAGE=$(MCP_GATEWAY_MAIN_IMAGE) \
-	REVIEW_RAVEN_IMAGE=$(REVIEW_RAVEN_MAIN_IMAGE) \
-	THREAD_OWL_IMAGE=$(THREAD_OWL_MAIN_IMAGE) \
-	PLAYWRIGHT_MCP_IMAGE="$$playwright_image" \
-	docker compose up -d --pull never --remove-orphans review-raven thread-owl mcp-gateway playwright-mcp
-else
 	GITHUB_MCP_GATEWAY_IMAGE=$(MCP_GATEWAY_MAIN_IMAGE) \
 	REVIEW_RAVEN_IMAGE=$(REVIEW_RAVEN_MAIN_IMAGE) \
 	THREAD_OWL_IMAGE=$(THREAD_OWL_MAIN_IMAGE) \
 	docker compose up -d --pull never --remove-orphans review-raven thread-owl mcp-gateway
-endif
 	@echo "Started mcp-gateway endpoint (main build): $(or $(MCP_GATEWAY_PUBLIC_URL),$(MCP_GATEWAY_BASE_URL),http://127.0.0.1:$(or $(MCP_GATEWAY_PORT),8080))"
 
 .PHONY: restart-main

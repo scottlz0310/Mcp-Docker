@@ -76,7 +76,6 @@ func TestResolveEnvPrecedenceAndSecrets(t *testing.T) {
 		"OAUTH_CLIENT_ID=from-dotenv-oauth",
 		"GITHUB_MCP_CLIENT_SECRET=from-dotenv-legacy-secret",
 		"MCP_GATEWAY_PORT=9090",
-		"PLAYWRIGHT_MCP_ENABLED=1",
 		"REVIEW_RAVEN_GITHUB_APP_ID=1111",
 		"REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID=2222",
 		"REVIEW_RAVEN_GITHUB_APP_OWNER=dotenv-owner",
@@ -110,9 +109,6 @@ func TestResolveEnvPrecedenceAndSecrets(t *testing.T) {
 	}
 	if got := resolved.Get("REVIEW_RAVEN_GITHUB_APP_ID"); got != "1111" {
 		t.Fatalf(".env の APP_ID が読み込まれていません: got %q", got)
-	}
-	if !resolved.PlaywrightEnabled() {
-		t.Fatal("PLAYWRIGHT_MCP_ENABLED が有効になっていません")
 	}
 
 	// 秘密鍵・proxy シークレットは .env から絶対に読まない

@@ -151,22 +151,21 @@ func TestRestartRejectsInvalidConfigBeforeStopping(t *testing.T) {
 
 func TestStartAndRestartLifecycle(t *testing.T) {
 	cases := []struct {
-		name              string
-		action            string
-		mainBuild         bool
-		playwrightEnabled bool
-		wantUpArgs        []string
+		name       string
+		action     string
+		mainBuild  bool
+		wantUpArgs []string
 	}{
 		{
-			name:       "start 通常（Playwright 無効）",
+			name:       "start 通常",
 			action:     "start",
 			wantUpArgs: []string{"compose", "up", "-d", "--remove-orphans", "review-raven", "thread-owl", "mcp-gateway"},
 		},
 		{
-			name:              "start 通常（Playwright 有効）",
-			action:            "start",
-			playwrightEnabled: true,
-			wantUpArgs:        []string{"compose", "up", "-d", "--remove-orphans", "review-raven", "thread-owl", "mcp-gateway", "playwright-mcp"},
+			name:       "start --main",
+			action:     "start",
+			mainBuild:  true,
+			wantUpArgs: []string{"compose", "up", "-d", "--pull", "never", "--remove-orphans", "review-raven", "thread-owl", "mcp-gateway"},
 		},
 		{
 			name:       "restart 通常（検証→停止→起動）",
@@ -184,9 +183,6 @@ func TestStartAndRestartLifecycle(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			extra := []string{"MCP_GATEWAY_PUBLIC_URL=https://localhost:8080"}
-			if tc.playwrightEnabled {
-				extra = append(extra, "PLAYWRIGHT_MCP_ENABLED=1")
-			}
 			runner := &fakeRunner{}
 			var stdout, stderr bytes.Buffer
 			mgr := &Manager{
@@ -258,173 +254,39 @@ func TestStartAndRestartLifecycle(t *testing.T) {
 	}
 }
 
-func TestStartMainPlaywrightImageSelection(t *testing.T) {
-	cases := []struct {
-		name           string
-		inspectResults map[string]struct {
-			out string
-			err error
-		}
-		wantSelected string
-		wantErrSub   string
-	}{
-		{
-			name: "ローカルに :main があれば :main を選択",
-			inspectResults: map[string]struct {
-				out string
-				err error
-			}{
-				DefaultMainPlaywrightImage: {out: "inspected", err: nil},
-			},
-			wantSelected: DefaultMainPlaywrightImage,
-		},
-		{
-			name: ":main 不在なら fallback を選択",
-			inspectResults: map[string]struct {
-				out string
-				err error
-			}{
-				DefaultMainPlaywrightImage: {out: "Error: No such image", err: errors.New("exit 1")},
-				DefaultFallbackPlaywright:  {out: "inspected", err: nil},
-			},
-			wantSelected: DefaultFallbackPlaywright,
-		},
-		{
-			name: "両方不在ならエラー",
-			inspectResults: map[string]struct {
-				out string
-				err error
-			}{
-				DefaultMainPlaywrightImage: {out: "Error: No such image", err: errors.New("exit 1")},
-				DefaultFallbackPlaywright:  {out: "Error: No such image", err: errors.New("exit 1")},
-			},
-			wantErrSub: "mcp-docker pull --main",
-		},
-		{
-			name: "Docker daemon エラーは fallback せず伝播",
-			inspectResults: map[string]struct {
-				out string
-				err error
-			}{
-				DefaultMainPlaywrightImage: {out: "Cannot connect to the Docker daemon", err: errors.New("exit 125")},
-			},
-			wantErrSub: "ローカルイメージ確認に失敗",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			runner := &fakeRunner{
-				onOutput: func(spec CommandSpec) ([]byte, error) {
-					img := spec.Args[len(spec.Args)-1]
-					res, ok := tc.inspectResults[img]
-					if !ok {
-						t.Fatalf("unexpected inspect image: %s", img)
-					}
-					return []byte(res.out), res.err
-				},
-			}
-			mgr := &Manager{
-				WorkDir: t.TempDir(),
-				Environ: validBaseEnviron("PLAYWRIGHT_MCP_ENABLED=1"),
-				Runner:  runner,
-			}
-
-			err := mgr.Start(context.Background(), StartOptions{Main: true})
-			if tc.wantErrSub != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
-					t.Fatalf("err = %v, want substring %q", err, tc.wantErrSub)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			last := runner.calls[len(runner.calls)-1]
-			if got := envValue(last.env, "PLAYWRIGHT_MCP_IMAGE"); got != tc.wantSelected {
-				t.Fatalf("PLAYWRIGHT_MCP_IMAGE = %q, want %q", got, tc.wantSelected)
-			}
-		})
-	}
-}
-
 func TestPullAndPullMain(t *testing.T) {
-	t.Run("通常 pull（Playwright 無効）", func(t *testing.T) {
+	t.Run("通常 pull", func(t *testing.T) {
 		runner := &fakeRunner{}
 		mgr := &Manager{WorkDir: t.TempDir(), Environ: validBaseEnviron(), Runner: runner}
 		if err := mgr.Pull(context.Background(), PullOptions{}); err != nil {
 			t.Fatalf("Pull: %v", err)
 		}
-		if !reflect.DeepEqual(runner.calls[1].args, []string{"compose", "pull"}) {
-			t.Fatalf("pull args = %v", runner.calls[1].args)
+		if len(runner.calls) != 2 || !reflect.DeepEqual(runner.calls[1].args, []string{"compose", "pull"}) {
+			t.Fatalf("pull calls = %+v", runner.calls)
 		}
 	})
 
-	t.Run("通常 pull（Playwright 有効）", func(t *testing.T) {
+	t.Run("pull --main", func(t *testing.T) {
 		runner := &fakeRunner{}
-		mgr := &Manager{WorkDir: t.TempDir(), Environ: validBaseEnviron("PLAYWRIGHT_MCP_ENABLED=1"), Runner: runner}
-		if err := mgr.Pull(context.Background(), PullOptions{}); err != nil {
-			t.Fatalf("Pull: %v", err)
-		}
-		if !reflect.DeepEqual(runner.calls[1].args, []string{"compose", "--profile", "playwright", "pull"}) {
-			t.Fatalf("pull args = %v", runner.calls[1].args)
-		}
-	})
-
-	t.Run("pull --main: Playwright manifest 未公開時にフォールバック", func(t *testing.T) {
-		var pulledImages []string
-		runner := &fakeRunner{
-			onOutput: func(spec CommandSpec) ([]byte, error) {
-				img := envValue(spec.Env, "PLAYWRIGHT_MCP_IMAGE")
-				pulledImages = append(pulledImages, img)
-				if img == DefaultMainPlaywrightImage {
-					return []byte(`failed to resolve reference "` + img + `": not found`), errors.New("exit 1")
-				}
-				return []byte("pulled " + img), nil
-			},
-		}
-		var stdout, stderr bytes.Buffer
+		var stdout bytes.Buffer
 		mgr := &Manager{
 			WorkDir: t.TempDir(),
-			Environ: validBaseEnviron("PLAYWRIGHT_MCP_ENABLED=1"),
+			Environ: validBaseEnviron(),
 			Runner:  runner,
 			Stdout:  &stdout,
-			Stderr:  &stderr,
 		}
 		if err := mgr.Pull(context.Background(), PullOptions{Main: true}); err != nil {
 			t.Fatalf("Pull --main: %v", err)
 		}
-		wantPulled := []string{DefaultMainPlaywrightImage, DefaultFallbackPlaywright}
-		if !reflect.DeepEqual(pulledImages, wantPulled) {
-			t.Fatalf("pulledImages = %v, want %v", pulledImages, wantPulled)
+		wantArgs := []string{"compose", "pull", "mcp-gateway", "review-raven", "thread-owl"}
+		if len(runner.calls) != 2 || !reflect.DeepEqual(runner.calls[1].args, wantArgs) {
+			t.Fatalf("pull --main calls = %+v", runner.calls)
 		}
-		if !strings.Contains(stderr.String(), "フォールバック") {
-			t.Fatalf("stderr にフォールバック警告がありません: %q", stderr.String())
+		if got := envValue(runner.calls[1].env, "GITHUB_MCP_GATEWAY_IMAGE"); got != DefaultMainGatewayImage {
+			t.Fatalf("GITHUB_MCP_GATEWAY_IMAGE = %q, want %q", got, DefaultMainGatewayImage)
 		}
 		if !strings.Contains(stdout.String(), "mcp-docker start --main") {
 			t.Fatalf("stdout に完了メッセージがありません: %q", stdout.String())
-		}
-	})
-
-	t.Run("pull --main: manifest 未公開以外のエラーはフォールバックせず伝播", func(t *testing.T) {
-		var pulledImages []string
-		runner := &fakeRunner{
-			onOutput: func(spec CommandSpec) ([]byte, error) {
-				pulledImages = append(pulledImages, envValue(spec.Env, "PLAYWRIGHT_MCP_IMAGE"))
-				return []byte("Error response from daemon: connection refused"), errors.New("exit 42")
-			},
-		}
-		mgr := &Manager{
-			WorkDir: t.TempDir(),
-			Environ: validBaseEnviron("PLAYWRIGHT_MCP_ENABLED=1"),
-			Runner:  runner,
-		}
-		err := mgr.Pull(context.Background(), PullOptions{Main: true})
-		if err == nil || !strings.Contains(err.Error(), "フォールバックしません") {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(pulledImages) != 1 {
-			t.Fatalf("フォールバックが呼ばれています: %v", pulledImages)
 		}
 	})
 }
@@ -438,112 +300,6 @@ func TestStop(t *testing.T) {
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, []string{"compose", "--profile", "*", "down"}) {
 		t.Fatalf("unexpected calls: %+v", runner.calls)
 	}
-}
-
-func TestRestartMainRejectsMissingPlaywrightImageBeforeStopping(t *testing.T) {
-	t.Run("Playwright イメージ両方欠落時は down も up も呼ばれない", func(t *testing.T) {
-		runner := &fakeRunner{
-			onOutput: func(spec CommandSpec) ([]byte, error) {
-				return []byte("Error: No such image"), errors.New("exit 1")
-			},
-		}
-		mgr := &Manager{
-			WorkDir: t.TempDir(),
-			Environ: validBaseEnviron("PLAYWRIGHT_MCP_ENABLED=1"),
-			Runner:  runner,
-		}
-
-		err := mgr.Restart(context.Background(), StartOptions{Main: true})
-		if err == nil || !strings.Contains(err.Error(), "mcp-docker pull --main") {
-			t.Fatalf("err = %v, want missing image error", err)
-		}
-		for _, call := range runner.calls {
-			joined := strings.Join(call.args, " ")
-			if strings.Contains(joined, "down") || strings.Contains(joined, " up") {
-				t.Fatalf("イメージ欠落時にコンテナ操作が実行されました: %s", joined)
-			}
-		}
-	})
-
-	t.Run("Playwright イメージ存在時は image inspect が down より先に実行される", func(t *testing.T) {
-		runner := &fakeRunner{
-			onOutput: func(spec CommandSpec) ([]byte, error) {
-				return []byte("inspected"), nil
-			},
-		}
-		mgr := &Manager{
-			WorkDir: t.TempDir(),
-			Environ: validBaseEnviron("PLAYWRIGHT_MCP_ENABLED=1"),
-			Runner:  runner,
-		}
-
-		if err := mgr.Restart(context.Background(), StartOptions{Main: true}); err != nil {
-			t.Fatalf("Restart --main failed: %v", err)
-		}
-		if len(runner.calls) != 4 {
-			t.Fatalf("expected 4 calls (config/inspect/down/up), got %d: %+v", len(runner.calls), runner.calls)
-		}
-		if !reflect.DeepEqual(runner.calls[1].args, []string{"image", "inspect", DefaultMainPlaywrightImage}) {
-			t.Fatalf("2 番目の呼び出しが image inspect ではありません: %v", runner.calls[1].args)
-		}
-		if !reflect.DeepEqual(runner.calls[2].args, []string{"compose", "--profile", "*", "down"}) {
-			t.Fatalf("3 番目の呼び出しが down ではありません: %v", runner.calls[2].args)
-		}
-		if got := envValue(runner.calls[3].env, "PLAYWRIGHT_MCP_IMAGE"); got != DefaultMainPlaywrightImage {
-			t.Fatalf("up の PLAYWRIGHT_MCP_IMAGE = %q, want %q", got, DefaultMainPlaywrightImage)
-		}
-	})
-}
-
-func TestPlaywrightImageFromSelectedEnvFilePassedToPullAndStart(t *testing.T) {
-	dir := t.TempDir()
-	// 作業ディレクトリの既定 .env には別タグを置き、--env-file の値が優先されることを検証する
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("PLAYWRIGHT_MCP_ENABLED=1\nPLAYWRIGHT_MCP_IMAGE=other/playwright:stale\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	selectedEnv := filepath.Join(dir, "selected.env")
-	const wantImage = "custom.example/playwright/mcp:v9.9.9"
-	if err := os.WriteFile(selectedEnv, []byte("PLAYWRIGHT_MCP_ENABLED=1\nPLAYWRIGHT_MCP_IMAGE="+wantImage+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Run("通常 pull に selected.env の PLAYWRIGHT_MCP_IMAGE が渡る", func(t *testing.T) {
-		runner := &fakeRunner{}
-		mgr := &Manager{
-			WorkDir: dir,
-			EnvFile: selectedEnv,
-			Environ: validBaseEnviron(),
-			Runner:  runner,
-		}
-		if err := mgr.Pull(context.Background(), PullOptions{}); err != nil {
-			t.Fatalf("Pull failed: %v", err)
-		}
-		if len(runner.calls) != 2 {
-			t.Fatalf("expected 2 calls, got %d", len(runner.calls))
-		}
-		if got := envValue(runner.calls[1].env, "PLAYWRIGHT_MCP_IMAGE"); got != wantImage {
-			t.Fatalf("pull PLAYWRIGHT_MCP_IMAGE = %q, want %q", got, wantImage)
-		}
-	})
-
-	t.Run("通常 start に selected.env の PLAYWRIGHT_MCP_IMAGE が渡る", func(t *testing.T) {
-		runner := &fakeRunner{}
-		mgr := &Manager{
-			WorkDir: dir,
-			EnvFile: selectedEnv,
-			Environ: validBaseEnviron(),
-			Runner:  runner,
-		}
-		if err := mgr.Start(context.Background(), StartOptions{}); err != nil {
-			t.Fatalf("Start failed: %v", err)
-		}
-		if len(runner.calls) != 2 {
-			t.Fatalf("expected 2 calls, got %d", len(runner.calls))
-		}
-		if got := envValue(runner.calls[1].env, "PLAYWRIGHT_MCP_IMAGE"); got != wantImage {
-			t.Fatalf("start PLAYWRIGHT_MCP_IMAGE = %q, want %q", got, wantImage)
-		}
-	})
 }
 
 // minimalDockerEnviron はテスト対象の docker compose 実行に必要な最小限の

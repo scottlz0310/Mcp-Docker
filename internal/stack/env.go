@@ -22,8 +22,6 @@ const (
 	DefaultMainGatewayImage     = "ghcr.io/scottlz0310/mcp-gateway:main"
 	DefaultMainReviewRavenImage = "ghcr.io/scottlz0310/review-raven:main"
 	DefaultMainThreadOwlImage   = "ghcr.io/scottlz0310/thread-owl:main"
-	DefaultMainPlaywrightImage  = "mcr.microsoft.com/playwright/mcp:main"
-	DefaultFallbackPlaywright   = "mcr.microsoft.com/playwright/mcp:latest"
 )
 
 // dotEnvFallbackKeys は .env からフォールバック読み込みを許可する非秘密・設定系キー一覧。
@@ -39,8 +37,6 @@ var dotEnvFallbackKeys = []string{
 	"MCP_GATEWAY_PORT",
 	"MCP_GATEWAY_PUBLIC_URL",
 	"MCP_GATEWAY_BASE_URL",
-	"PLAYWRIGHT_MCP_IMAGE",
-	"PLAYWRIGHT_MCP_ENABLED",
 	"REVIEW_RAVEN_GITHUB_APP_ID",
 	"REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID",
 	"REVIEW_RAVEN_GITHUB_APP_OWNER",
@@ -55,8 +51,6 @@ var exportedKeys = []string{
 	"MCP_GATEWAY_PORT",
 	"MCP_GATEWAY_PUBLIC_URL",
 	"MCP_GATEWAY_BASE_URL",
-	"PLAYWRIGHT_MCP_IMAGE",
-	"PLAYWRIGHT_MCP_ENABLED",
 	"REVIEW_RAVEN_GITHUB_APP_ID",
 	"REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID",
 	"REVIEW_RAVEN_GITHUB_APP_OWNER",
@@ -195,11 +189,6 @@ func (r *ResolvedEnv) Get(key string) string {
 	return r.values[key]
 }
 
-// PlaywrightEnabled は PLAYWRIGHT_MCP_ENABLED が有効（非空）かを返す。
-func (r *ResolvedEnv) PlaywrightEnabled() bool {
-	return strings.TrimSpace(r.values["PLAYWRIGHT_MCP_ENABLED"]) != ""
-}
-
 // GatewayEndpointURL は起動完了メッセージ等で表示する gateway のベース URL を返す。
 func (r *ResolvedEnv) GatewayEndpointURL() string {
 	if u := firstNonEmpty(r.values["MCP_GATEWAY_PUBLIC_URL"], r.values["MCP_GATEWAY_BASE_URL"]); u != "" {
@@ -211,21 +200,17 @@ func (r *ResolvedEnv) GatewayEndpointURL() string {
 
 // MainImages は --main 指定時に使用する各サービスイメージを解決して返す。
 type MainImages struct {
-	Gateway            string
-	ReviewRaven        string
-	ThreadOwl          string
-	PlaywrightMain     string
-	PlaywrightFallback string
+	Gateway     string
+	ReviewRaven string
+	ThreadOwl   string
 }
 
 // MainImages は環境変数による上書きを考慮した :main イメージ設定を返す。
 func (r *ResolvedEnv) MainImages() MainImages {
 	return MainImages{
-		Gateway:            firstNonEmpty(r.values["MCP_GATEWAY_MAIN_IMAGE"], DefaultMainGatewayImage),
-		ReviewRaven:        firstNonEmpty(r.values["REVIEW_RAVEN_MAIN_IMAGE"], DefaultMainReviewRavenImage),
-		ThreadOwl:          firstNonEmpty(r.values["THREAD_OWL_MAIN_IMAGE"], DefaultMainThreadOwlImage),
-		PlaywrightMain:     firstNonEmpty(r.values["PLAYWRIGHT_MCP_MAIN_IMAGE"], DefaultMainPlaywrightImage),
-		PlaywrightFallback: firstNonEmpty(r.values["PLAYWRIGHT_MCP_FALLBACK_IMAGE"], r.values["PLAYWRIGHT_MCP_IMAGE"], DefaultFallbackPlaywright),
+		Gateway:     firstNonEmpty(r.values["MCP_GATEWAY_MAIN_IMAGE"], DefaultMainGatewayImage),
+		ReviewRaven: firstNonEmpty(r.values["REVIEW_RAVEN_MAIN_IMAGE"], DefaultMainReviewRavenImage),
+		ThreadOwl:   firstNonEmpty(r.values["THREAD_OWL_MAIN_IMAGE"], DefaultMainThreadOwlImage),
 	}
 }
 
@@ -300,8 +285,6 @@ var canonicalKnownKeys = []string{
 	"MCP_GATEWAY_PORT",
 	"MCP_GATEWAY_PUBLIC_URL",
 	"MCP_GATEWAY_BASE_URL",
-	"PLAYWRIGHT_MCP_IMAGE",
-	"PLAYWRIGHT_MCP_ENABLED",
 	"REVIEW_RAVEN_GITHUB_APP_ID",
 	"REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID",
 	"REVIEW_RAVEN_GITHUB_APP_OWNER",
@@ -310,8 +293,6 @@ var canonicalKnownKeys = []string{
 	"MCP_GATEWAY_MAIN_IMAGE",
 	"REVIEW_RAVEN_MAIN_IMAGE",
 	"THREAD_OWL_MAIN_IMAGE",
-	"PLAYWRIGHT_MCP_MAIN_IMAGE",
-	"PLAYWRIGHT_MCP_FALLBACK_IMAGE",
 }
 
 func lookupProcEnv(procMap map[string]string, key string) string {
