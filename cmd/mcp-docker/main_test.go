@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/scottlz0310/mcp-docker/v2/internal/register"
+	"github.com/scottlz0310/mcp-docker/v3/internal/register"
 )
 
 var errUnexpectedStdinRead = errors.New("unexpected stdin read")

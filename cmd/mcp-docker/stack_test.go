@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/scottlz0310/mcp-docker/v2/internal/conformance"
-	"github.com/scottlz0310/mcp-docker/v2/internal/stack"
+	"github.com/scottlz0310/mcp-docker/v3/internal/conformance"
+	"github.com/scottlz0310/mcp-docker/v3/internal/stack"
 )
 
 type cliFakeRunner struct {

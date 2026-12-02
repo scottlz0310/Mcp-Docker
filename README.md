@@ -60,7 +60,7 @@ cp .env.template .env
 # ※ 新規設定には canonical 名の OAUTH_* を使用してください。
 
 # 4. mcp-docker CLI をインストール（または go build -o ./bin/mcp-docker ./cmd/mcp-docker）
-go install github.com/scottlz0310/mcp-docker/v2/cmd/mcp-docker@latest
+go install github.com/scottlz0310/mcp-docker/v3/cmd/mcp-docker@latest
 
 # 5. 全サービス起動
 mcp-docker start
@@ -204,7 +204,7 @@ go run ./cmd/mcp-docker register --agent all --yes
 `go install` でグローバルツールとしてインストールすることもできます：
 
 ```bash
-go install github.com/scottlz0310/mcp-docker/v2/cmd/mcp-docker@latest
+go install github.com/scottlz0310/mcp-docker/v3/cmd/mcp-docker@latest
 mcp-docker --version
 mcp-docker register --agent all --yes
 ```

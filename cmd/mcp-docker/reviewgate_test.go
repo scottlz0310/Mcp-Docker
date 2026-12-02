@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	mcpdocker "github.com/scottlz0310/mcp-docker/v2"
-	"github.com/scottlz0310/mcp-docker/v2/internal/reviewgate"
-	"github.com/scottlz0310/mcp-docker/v2/internal/skill"
+	mcpdocker "github.com/scottlz0310/mcp-docker/v3"
+	"github.com/scottlz0310/mcp-docker/v3/internal/reviewgate"
+	"github.com/scottlz0310/mcp-docker/v3/internal/skill"
 )
 
 const reviewGateTestHeadSHA = "0123456789abcdef0123456789abcdef01234567"

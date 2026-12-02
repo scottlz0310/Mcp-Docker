@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/scottlz0310/mcp-docker/v2/internal/instruction"
+	"github.com/scottlz0310/mcp-docker/v3/internal/instruction"
 )
 
 const instructionUsage = `mcp-docker instruction は、ユーザー管理の instruction source を各 CLI 入口へリンクします。

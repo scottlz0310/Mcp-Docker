@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/scottlz0310/mcp-docker/v2/internal/compose"
-	"github.com/scottlz0310/mcp-docker/v2/internal/conformance"
-	"github.com/scottlz0310/mcp-docker/v2/internal/external"
-	"github.com/scottlz0310/mcp-docker/v2/internal/register"
-	"github.com/scottlz0310/mcp-docker/v2/internal/stack"
+	"github.com/scottlz0310/mcp-docker/v3/internal/compose"
+	"github.com/scottlz0310/mcp-docker/v3/internal/conformance"
+	"github.com/scottlz0310/mcp-docker/v3/internal/external"
+	"github.com/scottlz0310/mcp-docker/v3/internal/register"
+	"github.com/scottlz0310/mcp-docker/v3/internal/stack"
 )
 
 const usage = `mcp-docker は MCP Docker のスタック運用と補助ワークフローを管理します。

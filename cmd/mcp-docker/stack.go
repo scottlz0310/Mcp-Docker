@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/scottlz0310/mcp-docker/v2/internal/stack"
+	"github.com/scottlz0310/mcp-docker/v3/internal/stack"
 )
 
 type stackCommonFlags struct {

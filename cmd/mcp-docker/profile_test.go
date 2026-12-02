@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/scottlz0310/mcp-docker/v2/internal/profile"
-	"github.com/scottlz0310/mcp-docker/v2/internal/register"
+	"github.com/scottlz0310/mcp-docker/v3/internal/profile"
+	"github.com/scottlz0310/mcp-docker/v3/internal/register"
 )
 
 var profileTestServers = []register.Server{

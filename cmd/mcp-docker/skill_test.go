@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/scottlz0310/mcp-docker/v2/internal/skill"
+	"github.com/scottlz0310/mcp-docker/v3/internal/skill"
 )
 
 // runSkillCommand は隔離したホームディレクトリで skill サブコマンドを実行する。

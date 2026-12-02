@@ -1,4 +1,4 @@
-module github.com/scottlz0310/mcp-docker/v2
+module github.com/scottlz0310/mcp-docker/v3
 
 go 1.27.4
 

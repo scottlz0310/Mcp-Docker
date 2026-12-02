@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	mcpdocker "github.com/scottlz0310/mcp-docker/v2"
-	"github.com/scottlz0310/mcp-docker/v2/internal/skill"
+	mcpdocker "github.com/scottlz0310/mcp-docker/v3"
+	"github.com/scottlz0310/mcp-docker/v3/internal/skill"
 )
 
 const skillUsage = `mcp-docker skill は skill を各 CLI エージェントへ配置します。

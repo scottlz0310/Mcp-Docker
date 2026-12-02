@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/scottlz0310/mcp-docker/v2/internal/skill"
+	"github.com/scottlz0310/mcp-docker/v3/internal/skill"
 )
 
 var geminiSkillPathRe = regexp.MustCompile(`\.gemini[/\\][a-zA-Z0-9_\-\/\\]*skills[/\\]?`)
