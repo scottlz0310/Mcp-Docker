@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,13 +28,18 @@ type RotateSecretOptions struct {
 	Main bool
 }
 
+type composeServiceSpec struct {
+	Image string `json:"image"`
+}
+
 type composeVolumeSpec struct {
 	Name     string `json:"name"`
 	External bool   `json:"external"`
 }
 
 type composeConfigSummary struct {
-	Volumes map[string]composeVolumeSpec `json:"volumes"`
+	Services map[string]composeServiceSpec `json:"services"`
+	Volumes  map[string]composeVolumeSpec  `json:"volumes"`
 }
 
 func (m *Manager) lookPath(file string) (string, error) {
@@ -43,7 +49,8 @@ func (m *Manager) lookPath(file string) (string, error) {
 	return exec.LookPath(file)
 }
 
-func (m *Manager) dockerOutput(ctx context.Context, env []string, args ...string) ([]byte, error) {
+// dockerStdout は stdout のみを返す（stderr は破棄し、警告等の混入を防ぐ）。
+func (m *Manager) dockerStdout(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	return m.runner().Output(ctx, CommandSpec{
 		Name: m.dockerBin(),
 		Args: args,
@@ -52,18 +59,85 @@ func (m *Manager) dockerOutput(ctx context.Context, env []string, args ...string
 	})
 }
 
-// verifyMainImagesPresent は --main 指定時に必要な 3 サービスの開発版イメージが
-// ローカルに揃っていることを停止前に検証する。
-func (m *Manager) verifyMainImagesPresent(ctx context.Context, env *ResolvedEnv) error {
-	imgs := env.MainImages()
-	required := []string{imgs.Gateway, imgs.ReviewRaven, imgs.ThreadOwl}
+// dockerOutputWithStderr は stdout と stderr を分離して返す。
+func (m *Manager) dockerOutputWithStderr(ctx context.Context, env []string, args ...string) ([]byte, []byte, error) {
+	var stderr bytes.Buffer
+	out, err := m.runner().Output(ctx, CommandSpec{
+		Name:   m.dockerBin(),
+		Args:   args,
+		Dir:    m.WorkDir,
+		Env:    env,
+		Stderr: &stderr,
+	})
+	return out, stderr.Bytes(), err
+}
+
+func (m *Manager) loadComposeConfigSummary(ctx context.Context, env *ResolvedEnv, mainBuild bool) (composeConfigSummary, error) {
+	var overrides map[string]string
+	if mainBuild {
+		overrides = mainImageOverrides(env)
+	}
+	out, err := m.dockerStdout(ctx, env.ProcessEnv(overrides), "compose", "config", "--format", "json")
+	if err != nil {
+		// docker compose config の出力には秘密値が含まれ得るため生出力をエラーへ含めない
+		return composeConfigSummary{}, fmt.Errorf("compose 解決済み設定の取得に失敗しました: %w", err)
+	}
+	return parseComposeConfigSummary(out)
+}
+
+func parseComposeConfigSummary(configJSON []byte) (composeConfigSummary, error) {
+	var cfg composeConfigSummary
+	if err := json.Unmarshal(configJSON, &cfg); err != nil {
+		// 秘密値を含む生 JSON をエラーへ含めない
+		return composeConfigSummary{}, errors.New("compose 設定 JSON の解析に失敗しました")
+	}
+	return cfg, nil
+}
+
+func resolveCoreServiceImages(cfg composeConfigSummary) ([]string, error) {
+	images := make([]string, 0, len(coreServices))
+	seen := make(map[string]struct{}, len(coreServices))
+	for _, svc := range coreServices {
+		spec, ok := cfg.Services[svc]
+		if !ok {
+			return nil, fmt.Errorf("compose 定義に %s サービスが見つかりません", svc)
+		}
+		img := strings.TrimSpace(spec.Image)
+		if img == "" {
+			return nil, fmt.Errorf("compose 定義の %s サービスに image が設定されていません", svc)
+		}
+		if _, dup := seen[img]; dup {
+			continue
+		}
+		seen[img] = struct{}{}
+		images = append(images, img)
+	}
+	return images, nil
+}
+
+func extractGatewayDataVolume(cfg composeConfigSummary) (composeVolumeSpec, error) {
+	vol, ok := cfg.Volumes[gatewayDataVolumeName]
+	if !ok || strings.TrimSpace(vol.Name) == "" {
+		return composeVolumeSpec{}, fmt.Errorf("compose 定義に %s ボリュームが見つかりません", gatewayDataVolumeName)
+	}
+	vol.Name = strings.TrimSpace(vol.Name)
+	return vol, nil
+}
+
+// verifyEffectiveMainImagesPresent は --main 指定時に Compose が解決した対象サービスの
+// 実効イメージがローカルに揃っていることを停止前に検証する。
+func (m *Manager) verifyEffectiveMainImagesPresent(ctx context.Context, env *ResolvedEnv, cfg composeConfigSummary) error {
+	required, err := resolveCoreServiceImages(cfg)
+	if err != nil {
+		return err
+	}
 	procEnv := env.ProcessEnv(nil)
 	for _, img := range required {
-		out, err := m.dockerOutput(ctx, procEnv, "image", "inspect", img)
+		out, stderrOut, err := m.dockerOutputWithStderr(ctx, procEnv, "image", "inspect", img)
 		if err == nil {
 			continue
 		}
-		if missingImagePattern.Match(out) {
+		if missingImagePattern.Match(stderrOut) || missingImagePattern.Match(out) {
 			return fmt.Errorf("開発版ローカルイメージが見つかりません (%s)。先に mcp-docker pull --main を実行してください", img)
 		}
 		return fmt.Errorf("開発版ローカルイメージの確認に失敗しました (%s): %w", img, err)
@@ -81,15 +155,19 @@ func (m *Manager) RotateSecret(ctx context.Context, opts RotateSecretOptions) er
 	if err := m.checkConfigWithEnv(ctx, env, opts.Main); err != nil {
 		return err
 	}
+
+	// コンテナを停止する前に、起動時と同じ Compose 解決済み設定から
+	// 実効イメージ（--main 時）と実ボリューム名を特定し、存在確認を完了させる。
+	cfg, err := m.loadComposeConfigSummary(ctx, env, opts.Main)
+	if err != nil {
+		return err
+	}
 	if opts.Main {
-		if err := m.verifyMainImagesPresent(ctx, env); err != nil {
+		if err := m.verifyEffectiveMainImagesPresent(ctx, env, cfg); err != nil {
 			return err
 		}
 	}
-
-	// コンテナを停止する前に、Compose 解決済み実ボリューム名の特定と存在確認を完了させる。
-	// 外部ボリューム未存在・daemon 障害などの異常時に稼働中スタックを止めないため。
-	volSpec, err := m.resolveGatewayDataVolume(ctx, env, opts.Main)
+	volSpec, err := extractGatewayDataVolume(cfg)
 	if err != nil {
 		return err
 	}
@@ -114,43 +192,12 @@ func (m *Manager) RotateSecret(ctx context.Context, opts RotateSecretOptions) er
 	return m.startAfterCheck(ctx, env, StartOptions(opts))
 }
 
-func (m *Manager) resolveGatewayDataVolume(ctx context.Context, env *ResolvedEnv, mainBuild bool) (composeVolumeSpec, error) {
-	var overrides map[string]string
-	if mainBuild {
-		overrides = mainImageOverrides(env)
-	}
-	out, err := m.dockerOutput(ctx, env.ProcessEnv(overrides), "compose", "config", "--format", "json")
-	if err != nil {
-		// docker compose config の出力には秘密値が含まれ得るため生出力をエラーへ含めない
-		return composeVolumeSpec{}, fmt.Errorf("compose ボリューム設定の取得に失敗しました: %w", err)
-	}
-	spec, err := parseGatewayDataVolume(out)
-	if err != nil {
-		return composeVolumeSpec{}, err
-	}
-	return spec, nil
-}
-
-func parseGatewayDataVolume(configJSON []byte) (composeVolumeSpec, error) {
-	var cfg composeConfigSummary
-	if err := json.Unmarshal(configJSON, &cfg); err != nil {
-		// 秘密値を含む生 JSON をエラーへ含めない
-		return composeVolumeSpec{}, errors.New("compose 設定 JSON の解析に失敗しました")
-	}
-	vol, ok := cfg.Volumes[gatewayDataVolumeName]
-	if !ok || strings.TrimSpace(vol.Name) == "" {
-		return composeVolumeSpec{}, fmt.Errorf("compose 定義に %s ボリュームが見つかりません", gatewayDataVolumeName)
-	}
-	vol.Name = strings.TrimSpace(vol.Name)
-	return vol, nil
-}
-
 func (m *Manager) gatewayVolumeExists(ctx context.Context, env *ResolvedEnv, vol composeVolumeSpec) (bool, error) {
-	out, err := m.dockerOutput(ctx, env.ProcessEnv(nil), "volume", "inspect", vol.Name)
+	out, stderrOut, err := m.dockerOutputWithStderr(ctx, env.ProcessEnv(nil), "volume", "inspect", vol.Name)
 	if err == nil {
 		return true, nil
 	}
-	if missingVolumePattern.Match(out) {
+	if missingVolumePattern.Match(stderrOut) || missingVolumePattern.Match(out) {
 		if vol.External {
 			return false, fmt.Errorf("外部ボリューム %s が見つかりません。先にボリュームを作成するか Compose 定義を確認してください", vol.Name)
 		}

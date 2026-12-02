@@ -77,9 +77,10 @@ func TestStackSubcommandsCLI(t *testing.T) {
 			args: []string{"restart", "--main"},
 			wantCalls: [][]string{
 				{"compose", "config", "--quiet"},
-				{"image", "inspect", stack.DefaultMainGatewayImage},
+				{"compose", "config", "--format", "json"},
 				{"image", "inspect", stack.DefaultMainReviewRavenImage},
 				{"image", "inspect", stack.DefaultMainThreadOwlImage},
+				{"image", "inspect", stack.DefaultMainGatewayImage},
 				{"compose", "--profile", "*", "down", "--remove-orphans"},
 				{"compose", "up", "-d", "--pull", "never", "--remove-orphans", "review-raven", "thread-owl", "mcp-gateway"},
 			},
@@ -96,7 +97,14 @@ func TestStackSubcommandsCLI(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runner := &cliFakeRunner{}
+			runner := &cliFakeRunner{
+				onOutput: func(spec stack.CommandSpec) ([]byte, error) {
+					if spec.Args[0] == "compose" {
+						return []byte(`{"services":{"review-raven":{"image":"ghcr.io/scottlz0310/review-raven:main"},"thread-owl":{"image":"ghcr.io/scottlz0310/thread-owl:main"},"mcp-gateway":{"image":"ghcr.io/scottlz0310/mcp-gateway:main"}},"volumes":{"mcp-gateway-data":{"name":"cli-proj_mcp-gateway-data","driver":"local"}}}`), nil
+					}
+					return []byte("[]\n"), nil
+				},
+			}
 			dir := t.TempDir()
 			newStackManager = func(opts stackCommonFlags, stdout, stderr io.Writer, stdin io.Reader) *stack.Manager {
 				return &stack.Manager{
@@ -158,7 +166,7 @@ func TestRotateSecretAndSetupTLSCLI(t *testing.T) {
 				case "image":
 					return []byte("[]\n"), nil
 				case "compose":
-					return []byte(`{"volumes":{"mcp-gateway-data":{"name":"cli-proj_mcp-gateway-data","driver":"local"}}}`), nil
+					return []byte(`{"services":{"review-raven":{"image":"ghcr.io/scottlz0310/review-raven:main"},"thread-owl":{"image":"ghcr.io/scottlz0310/thread-owl:main"},"mcp-gateway":{"image":"ghcr.io/scottlz0310/mcp-gateway:main"}},"volumes":{"mcp-gateway-data":{"name":"cli-proj_mcp-gateway-data","driver":"local"}}}`), nil
 				default:
 					return []byte(`[{"Name":"cli-proj_mcp-gateway-data"}]`), nil
 				}

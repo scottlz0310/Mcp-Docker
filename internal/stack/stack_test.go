@@ -183,7 +183,14 @@ func TestStartAndRestartLifecycle(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			extra := []string{"MCP_GATEWAY_PUBLIC_URL=https://localhost:8080"}
-			runner := &fakeRunner{}
+			runner := &fakeRunner{
+				onOutput: func(spec CommandSpec) ([]byte, error) {
+					if strings.Join(spec.Args, " ") == "compose config --format json" {
+						return []byte(testManagedConfigJSON), nil
+					}
+					return []byte("[]\n"), nil
+				},
+			}
 			var stdout, stderr bytes.Buffer
 			mgr := &Manager{
 				WorkDir: t.TempDir(),
@@ -217,23 +224,24 @@ func TestStartAndRestartLifecycle(t *testing.T) {
 			var upCall recordedCall
 			if tc.action == "restart" {
 				if tc.mainBuild {
-					if len(runner.calls) != 6 {
-						t.Fatalf("restart --main は 6 呼び出し（config/image inspect×3/down/up）のはず: got %d (%+v)", len(runner.calls), runner.calls)
+					if len(runner.calls) != 7 {
+						t.Fatalf("restart --main は 7 呼び出し（config/config json/image inspect×3/down/up）のはず: got %d (%+v)", len(runner.calls), runner.calls)
 					}
-					wantInspect := [][]string{
-						{"image", "inspect", DefaultMainGatewayImage},
+					wantPre := [][]string{
+						{"compose", "config", "--format", "json"},
 						{"image", "inspect", DefaultMainReviewRavenImage},
 						{"image", "inspect", DefaultMainThreadOwlImage},
+						{"image", "inspect", DefaultMainGatewayImage},
 					}
-					for i, want := range wantInspect {
+					for i, want := range wantPre {
 						if !reflect.DeepEqual(runner.calls[i+1].args, want) {
 							t.Fatalf("call[%d] args = %v, want %v", i+1, runner.calls[i+1].args, want)
 						}
 					}
-					if !reflect.DeepEqual(runner.calls[4].args, []string{"compose", "--profile", "*", "down", "--remove-orphans"}) {
-						t.Fatalf("5 番目の呼び出しが全 profile down --remove-orphans ではありません: %v", runner.calls[4].args)
+					if !reflect.DeepEqual(runner.calls[5].args, []string{"compose", "--profile", "*", "down", "--remove-orphans"}) {
+						t.Fatalf("6 番目の呼び出しが全 profile down --remove-orphans ではありません: %v", runner.calls[5].args)
 					}
-					upCall = runner.calls[5]
+					upCall = runner.calls[6]
 				} else {
 					if len(runner.calls) != 3 {
 						t.Fatalf("restart は 3 呼び出し（config/down/up）のはず: got %d", len(runner.calls))
@@ -276,28 +284,39 @@ func TestStartAndRestartLifecycle(t *testing.T) {
 
 func TestRestartMainRejectsMissingLocalImageBeforeStopping(t *testing.T) {
 	cases := []struct {
-		name    string
-		missing string
-		output  string
-		wantErr string
+		name       string
+		configJSON string
+		missing    string
+		stderrOut  string
+		wantErr    string
 	}{
 		{
-			name:    "mcp-gateway 不足",
-			missing: DefaultMainGatewayImage,
-			output:  "Error response from daemon: No such image: " + DefaultMainGatewayImage + "\n",
-			wantErr: "mcp-docker pull --main",
+			name:       "mcp-gateway 不足",
+			configJSON: testManagedConfigJSON,
+			missing:    DefaultMainGatewayImage,
+			stderrOut:  "Error response from daemon: No such image: " + DefaultMainGatewayImage + "\n",
+			wantErr:    "mcp-docker pull --main",
 		},
 		{
-			name:    "review-raven 不足",
-			missing: DefaultMainReviewRavenImage,
-			output:  "Error response from daemon: No such image: " + DefaultMainReviewRavenImage + "\n",
-			wantErr: "mcp-docker pull --main",
+			name:       "review-raven 不足",
+			configJSON: testManagedConfigJSON,
+			missing:    DefaultMainReviewRavenImage,
+			stderrOut:  "Error response from daemon: No such image: " + DefaultMainReviewRavenImage + "\n",
+			wantErr:    "mcp-docker pull --main",
 		},
 		{
-			name:    "thread-owl 不足",
-			missing: DefaultMainThreadOwlImage,
-			output:  "Error response from daemon: No such image: " + DefaultMainThreadOwlImage + "\n",
-			wantErr: "mcp-docker pull --main",
+			name:       "thread-owl 不足",
+			configJSON: testManagedConfigJSON,
+			missing:    DefaultMainThreadOwlImage,
+			stderrOut:  "Error response from daemon: No such image: " + DefaultMainThreadOwlImage + "\n",
+			wantErr:    "mcp-docker pull --main",
+		},
+		{
+			name:       "カスタム Compose の固定イメージ不足",
+			configJSON: testExternalConfigJSON,
+			missing:    "custom/review-raven:pinned",
+			stderrOut:  "Error response from daemon: No such image: custom/review-raven:pinned\n",
+			wantErr:    "mcp-docker pull --main",
 		},
 	}
 
@@ -305,8 +324,14 @@ func TestRestartMainRejectsMissingLocalImageBeforeStopping(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &fakeRunner{
 				onOutput: func(spec CommandSpec) ([]byte, error) {
+					if strings.Join(spec.Args, " ") == "compose config --format json" {
+						return []byte(tc.configJSON), nil
+					}
 					if len(spec.Args) == 3 && spec.Args[0] == "image" && spec.Args[1] == "inspect" && spec.Args[2] == tc.missing {
-						return []byte(tc.output), errors.New("exit status 1")
+						if spec.Stderr != nil {
+							_, _ = spec.Stderr.Write([]byte(tc.stderrOut))
+						}
+						return []byte("[]\n"), errors.New("exit status 1")
 					}
 					return []byte("[]\n"), nil
 				},
