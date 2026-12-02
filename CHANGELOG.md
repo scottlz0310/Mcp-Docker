@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mcp-docker` CLI にスタック運用ライフサイクル系サブコマンド（`check-config` / `start` / `stop` / `restart` / `pull`、`--main` オプション含む）と共通 `.env` ローダー（実環境変数優先・秘密鍵の `.env` 読み込み禁止・`COMPOSE_FILE` 既定固定）を追加した（#454）。
+
 ### Fixed
 
 - `internal/skill/client_binary_test.go` の `TestAntigravityBinarySkillPathMatch` が `agy` バイナリ内の先頭マッチのみを比較して文字列配置順に依存していた問題を修正し、全候補の中に定義パスが含まれることを検証するようにした（#451）。

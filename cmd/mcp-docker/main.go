@@ -19,9 +19,14 @@ import (
 	"github.com/scottlz0310/mcp-docker/v2/internal/register"
 )
 
-const usage = `mcp-docker は MCP Docker の補助ワークフローを管理します。
+const usage = `mcp-docker は MCP Docker のスタック運用と補助ワークフローを管理します。
 
 使い方:
+  mcp-docker check-config [--main] [--compose-file path] [--env-file path]
+  mcp-docker start        [--main] [--compose-file path] [--env-file path]
+  mcp-docker stop                  [--compose-file path] [--env-file path]
+  mcp-docker restart      [--main] [--compose-file path] [--env-file path]
+  mcp-docker pull         [--main] [--compose-file path] [--env-file path]
   mcp-docker register [--agent <csv>|all] [--server <csv>|all] [--compose path] [--external path] [--profile path] [--interactive] [--yes] [--dry-run] [--prune]
   mcp-docker skill <list|status|install|uninstall> [--agent <csv>|all] [--skill <csv>|all] [--dry-run] [--yes] [--force]
   mcp-docker instruction <configure|status|link|repair> [options]
@@ -55,6 +60,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.
 	}
 
 	switch args[0] {
+	case "check-config":
+		return runCheckConfig(ctx, args[1:], stdout, stderr, stdin)
+	case "start":
+		return runStart(ctx, args[1:], stdout, stderr, stdin)
+	case "stop":
+		return runStop(ctx, args[1:], stdout, stderr, stdin)
+	case "restart":
+		return runRestart(ctx, args[1:], stdout, stderr, stdin)
+	case "pull":
+		return runPull(ctx, args[1:], stdout, stderr, stdin)
 	case "register":
 		return runRegister(ctx, args[1:], stdout, stderr, stdin)
 	case "skill":
