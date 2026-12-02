@@ -62,14 +62,14 @@ func TestStackSubcommandsCLI(t *testing.T) {
 		{
 			name:      "stop",
 			args:      []string{"stop"},
-			wantCalls: [][]string{{"compose", "--profile", "*", "down"}},
+			wantCalls: [][]string{{"compose", "--profile", "*", "down", "--remove-orphans"}},
 		},
 		{
 			name: "restart --main",
 			args: []string{"restart", "--main"},
 			wantCalls: [][]string{
 				{"compose", "config", "--quiet"},
-				{"compose", "--profile", "*", "down"},
+				{"compose", "--profile", "*", "down", "--remove-orphans"},
 				{"compose", "up", "-d", "--pull", "never", "--remove-orphans", "review-raven", "thread-owl", "mcp-gateway"},
 			},
 		},

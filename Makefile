@@ -94,10 +94,10 @@ start-gateway: check-compose-config ## 全サービスを mcp-gateway 経由で�
 	docker compose up -d --remove-orphans review-raven thread-owl mcp-gateway
 	@echo "Started mcp-gateway endpoint: $(or $(MCP_GATEWAY_PUBLIC_URL),$(MCP_GATEWAY_BASE_URL),http://127.0.0.1:$(or $(MCP_GATEWAY_PORT),8080))"
 
-# --profile "*": 旧構成の残存コンテナを含め全サービスを停止する
+# --profile "*" --remove-orphans: 旧構成の孤立コンテナを含め全サービスを停止・除去する
 .PHONY: stop-gateway
 stop-gateway: ## 全サービスを停止
-	docker compose --profile "*" down
+	docker compose --profile "*" down --remove-orphans
 
 .PHONY: restart-gateway
 restart-gateway: check-compose-config ## 設定検証後に全サービスを再起動
@@ -335,7 +335,7 @@ setup-tls: ## Windows ホスト上に TLS 証明書と CA をセットアップ�
 
 .PHONY: rotate-secret
 rotate-secret: ## credential ローテーション後に永続 config を消去して再起動（tokens.db は保持）
-	docker compose --profile "*" down
+	docker compose --profile "*" down --remove-orphans
 	"$(BASH_CMD)" ./scripts/rotate-secret.sh
 	$(MAKE) start-gateway
 
@@ -364,7 +364,7 @@ ifeq ($(OS),Windows_NT)
 else
 	@echo "Dockerリソースをクリーンアップ中..."
 endif
-	docker compose --profile "*" down -v
+	docker compose --profile "*" down -v --remove-orphans
 	docker system prune -f
 ifeq ($(OS),Windows_NT)
 	@echo $$'Docker\u30af\u30ea\u30fc\u30f3\u30a2\u30c3\u30d7\u5b8c\u4e86'

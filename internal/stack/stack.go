@@ -227,7 +227,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 }
 
 func (m *Manager) stopWithEnv(ctx context.Context, env *ResolvedEnv) error {
-	if err := m.runDocker(ctx, env.ProcessEnv(nil), "compose", "--profile", "*", "down"); err != nil {
+	if err := m.runDocker(ctx, env.ProcessEnv(nil), "compose", "--profile", "*", "down", "--remove-orphans"); err != nil {
 		return fmt.Errorf("サービスの停止に失敗しました: %w", err)
 	}
 	return nil

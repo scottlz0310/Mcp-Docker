@@ -93,17 +93,18 @@ EOF
     [[ "$output" != *"playwright"* ]]
 }
 
-# 旧構成の残存コンテナを含めて停止・削除の対象にする
-@test "Makefile: stop-gateway・rotate-secret・clean-docker の down は全 profile を対象にする" {
+# 旧構成の孤立コンテナを含めて停止・削除の対象にする
+@test "Makefile: stop-gateway・rotate-secret・clean-docker の down は全 profile と孤立コンテナを対象にする" {
     run make -C "${PROJECT_ROOT}" --dry-run stop-gateway
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *'docker compose --profile "*" down'* ]]
+    [[ "$output" == *'docker compose --profile "*" down --remove-orphans'* ]]
 
     run sed -n '/^rotate-secret:/,/^\.PHONY/p;/^clean-docker:/,/^\.PHONY/p' "${PROJECT_ROOT}/Makefile"
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *'docker compose --profile "*" down'* ]]
+    [[ "$output" == *'docker compose --profile "*" down --remove-orphans'* ]]
+    [[ "$output" == *'docker compose --profile "*" down -v --remove-orphans'* ]]
     [[ "$output" != *"docker compose down"* ]]
 }
 

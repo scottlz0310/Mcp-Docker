@@ -50,7 +50,7 @@ func TestMakeDedicatedAppLifecycle(t *testing.T) {
 				t.Fatalf("シェルの暫定Compose設定を使用しました: %s", calls)
 			}
 			if strings.HasPrefix(target, "restart") {
-				down := strings.Index(calls, "compose --profile * down")
+				down := strings.Index(calls, "compose --profile * down --remove-orphans")
 				up := strings.Index(calls, "compose up -d")
 				if down < 0 || up <= down {
 					t.Fatalf("停止・起動の順序が不正です: %s", calls)

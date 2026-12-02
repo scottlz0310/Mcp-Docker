@@ -219,8 +219,8 @@ func TestStartAndRestartLifecycle(t *testing.T) {
 				if len(runner.calls) != 3 {
 					t.Fatalf("restart は 3 呼び出し（config/down/up）のはず: got %d", len(runner.calls))
 				}
-				if !reflect.DeepEqual(runner.calls[1].args, []string{"compose", "--profile", "*", "down"}) {
-					t.Fatalf("2 番目の呼び出しが全 profile down ではありません: %v", runner.calls[1].args)
+				if !reflect.DeepEqual(runner.calls[1].args, []string{"compose", "--profile", "*", "down", "--remove-orphans"}) {
+					t.Fatalf("2 番目の呼び出しが全 profile down --remove-orphans ではありません: %v", runner.calls[1].args)
 				}
 				upCall = runner.calls[2]
 			} else {
@@ -297,7 +297,7 @@ func TestStop(t *testing.T) {
 	if err := mgr.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, []string{"compose", "--profile", "*", "down"}) {
+	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, []string{"compose", "--profile", "*", "down", "--remove-orphans"}) {
 		t.Fatalf("unexpected calls: %+v", runner.calls)
 	}
 }
@@ -401,7 +401,7 @@ func TestStopDoesNotInterpolateDotEnvSecretsWithCompose(t *testing.T) {
 		Stderr:    &stderr,
 	}
 	stopErr := mgr.Stop(context.Background())
-	if !reflect.DeepEqual(capturedArgs, []string{"compose", "--profile", "*", "down"}) {
+	if !reflect.DeepEqual(capturedArgs, []string{"compose", "--profile", "*", "down", "--remove-orphans"}) {
 		t.Fatalf("Stop が渡した引数が想定外です: %v", capturedArgs)
 	}
 	if stopErr == nil {
