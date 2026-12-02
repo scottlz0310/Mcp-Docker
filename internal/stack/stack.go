@@ -55,6 +55,7 @@ type Manager struct {
 	DockerBin   string
 	Environ     []string
 	Runner      Runner
+	LookPath    func(string) (string, error)
 	Stdout      io.Writer
 	Stderr      io.Writer
 	Stdin       io.Reader

@@ -129,3 +129,38 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer, stdin
 	mgr := newStackManager(common, stdout, stderr, stdin)
 	return mgr.Pull(ctx, stack.PullOptions{Main: mainBuild})
 }
+
+func runRotateSecret(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader) error {
+	fs := flag.NewFlagSet("rotate-secret", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var common stackCommonFlags
+	var mainBuild bool
+	bindStackCommonFlags(fs, &common)
+	fs.BoolVar(&mainBuild, "main", false, "永続 config 消去後に開発版イメージで再起動する")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
+	}
+
+	mgr := newStackManager(common, stdout, stderr, stdin)
+	return mgr.RotateSecret(ctx, stack.RotateSecretOptions{Main: mainBuild})
+}
+
+func runSetupTLS(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader) error {
+	fs := flag.NewFlagSet("setup-tls", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
+	}
+
+	mgr := newStackManager(stackCommonFlags{}, stdout, stderr, stdin)
+	return mgr.SetupTLS(ctx)
+}

@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/scottlz0310/mcp-docker/v2/internal/conformance"
 	"github.com/scottlz0310/mcp-docker/v2/internal/stack"
 )
 
 type cliFakeRunner struct {
-	calls [][]string
+	calls    [][]string
+	onOutput func(spec stack.CommandSpec) ([]byte, error)
 }
 
 func (f *cliFakeRunner) Run(_ context.Context, spec stack.CommandSpec) error {
@@ -22,6 +27,9 @@ func (f *cliFakeRunner) Run(_ context.Context, spec stack.CommandSpec) error {
 
 func (f *cliFakeRunner) Output(_ context.Context, spec stack.CommandSpec) ([]byte, error) {
 	f.calls = append(f.calls, append([]string(nil), spec.Args...))
+	if f.onOutput != nil {
+		return f.onOutput(spec)
+	}
 	return nil, nil
 }
 
@@ -122,6 +130,8 @@ func TestStackSubcommandsInvalidArgs(t *testing.T) {
 		{name: "restart に余分な位置引数", args: []string{"restart", "extra"}},
 		{name: "pull に余分な位置引数", args: []string{"pull", "extra"}},
 		{name: "check-config に余分な位置引数", args: []string{"check-config", "extra"}},
+		{name: "rotate-secret に余分な位置引数", args: []string{"rotate-secret", "extra"}},
+		{name: "setup-tls に余分な位置引数", args: []string{"setup-tls", "extra"}},
 	}
 
 	for _, tc := range cases {
@@ -132,4 +142,147 @@ func TestStackSubcommandsInvalidArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRotateSecretAndSetupTLSCLI(t *testing.T) {
+	origFactory := newStackManager
+	t.Cleanup(func() { newStackManager = origFactory })
+
+	t.Run("rotate-secret --main", func(t *testing.T) {
+		runner := &cliFakeRunner{
+			onOutput: func(spec stack.CommandSpec) ([]byte, error) {
+				if spec.Args[0] == "compose" {
+					return []byte("name: cli-proj\n"), nil
+				}
+				return []byte("cli-proj_mcp-gateway-data\n"), nil
+			},
+		}
+		dir := t.TempDir()
+		newStackManager = func(opts stackCommonFlags, stdout, stderr io.Writer, stdin io.Reader) *stack.Manager {
+			return &stack.Manager{
+				WorkDir:     dir,
+				ComposeFile: opts.composeFile,
+				EnvFile:     opts.envFile,
+				Environ:     cliValidEnviron(),
+				Runner:      runner,
+				Stdout:      stdout,
+				Stderr:      stderr,
+				Stdin:       stdin,
+			}
+		}
+
+		var stdout, stderr bytes.Buffer
+		if err := run(context.Background(), []string{"rotate-secret", "--main"}, &stdout, &stderr, strings.NewReader("")); err != nil {
+			t.Fatalf("rotate-secret --main failed: %v", err)
+		}
+		if len(runner.calls) != 6 {
+			t.Fatalf("expected 6 calls, got %d: %v", len(runner.calls), runner.calls)
+		}
+		wantUp := []string{"compose", "up", "-d", "--pull", "never", "--remove-orphans", "review-raven", "thread-owl", "mcp-gateway"}
+		if !reflect.DeepEqual(runner.calls[5], wantUp) {
+			t.Fatalf("up args = %v, want %v", runner.calls[5], wantUp)
+		}
+	})
+
+	t.Run("setup-tls", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "scripts", "setup-tls.ps1"), []byte("# stub\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runner := &cliFakeRunner{}
+		newStackManager = func(opts stackCommonFlags, stdout, stderr io.Writer, stdin io.Reader) *stack.Manager {
+			return &stack.Manager{
+				WorkDir: dir,
+				Runner:  runner,
+				LookPath: func(string) (string, error) {
+					return "pwsh", nil
+				},
+				Stdout: stdout,
+				Stderr: stderr,
+				Stdin:  stdin,
+			}
+		}
+
+		var stdout, stderr bytes.Buffer
+		if err := run(context.Background(), []string{"setup-tls"}, &stdout, &stderr, strings.NewReader("")); err != nil {
+			t.Fatalf("setup-tls failed: %v", err)
+		}
+		want := [][]string{{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.FromSlash("scripts/setup-tls.ps1")}}
+		if !reflect.DeepEqual(runner.calls, want) {
+			t.Fatalf("calls = %v, want %v", runner.calls, want)
+		}
+	})
+}
+
+func TestConformanceAllCLI(t *testing.T) {
+	origVerify := verifyConformance
+	origEnv := conformanceEnviron
+	t.Cleanup(func() {
+		verifyConformance = origVerify
+		conformanceEnviron = origEnv
+	})
+
+	t.Run("--all で env-file の URL を使い既定 2 route を順次検証する", func(t *testing.T) {
+		dir := t.TempDir()
+		envFile := filepath.Join(dir, "custom.env")
+		if err := os.WriteFile(envFile, []byte("MCP_GATEWAY_PUBLIC_URL=https://localhost:8443/\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		conformanceEnviron = func() []string {
+			return []string{"MCP_E2E_BEARER_TOKEN=test-bearer"}
+		}
+
+		var captured []conformance.Options
+		var deadlines []time.Duration
+		verifyConformance = func(ctx context.Context, opts conformance.Options) error {
+			captured = append(captured, opts)
+			if dl, ok := ctx.Deadline(); ok {
+				deadlines = append(deadlines, time.Until(dl))
+			}
+			return nil
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := run(context.Background(), []string{"conformance", "--all", "--env-file", envFile}, &stdout, &stderr, strings.NewReader(""))
+		if err != nil {
+			t.Fatalf("conformance --all failed: %v", err)
+		}
+		if len(captured) != 2 {
+			t.Fatalf("expected 2 targets, got %d", len(captured))
+		}
+		if captured[0].URL != "https://localhost:8443/mcp/thread-owl" ||
+			captured[0].ResourceURI != "queue://review/queue" ||
+			!captured[0].RequireNoBuffering ||
+			captured[0].Token != "test-bearer" {
+			t.Fatalf("unexpected thread-owl opts: %+v", captured[0])
+		}
+		if captured[1].URL != "https://localhost:8443/mcp/review-raven" ||
+			captured[1].ResourceURI != "" ||
+			captured[1].RequireNoBuffering ||
+			captured[1].Token != "test-bearer" {
+			t.Fatalf("unexpected review-raven opts: %+v", captured[1])
+		}
+		for i, d := range deadlines {
+			if d < 40*time.Second || d > 46*time.Second {
+				t.Fatalf("target[%d] default timeout = %v, want ~45s", i, d)
+			}
+		}
+	})
+
+	t.Run("--all と単一 route フラグ併用はエラー", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"conformance", "--all", "--url", "https://localhost:8080/mcp/thread-owl"},
+			{"conformance", "--all", "--resource-uri", "queue://review/queue"},
+			{"conformance", "--all", "--require-no-buffering"},
+			{"conformance", "--all", "--timeout", "0s"},
+		} {
+			var stdout, stderr bytes.Buffer
+			if err := run(context.Background(), args, &stdout, &stderr, strings.NewReader("")); err == nil {
+				t.Fatalf("expected error for args %v", args)
+			}
+		}
+	})
 }

@@ -9,29 +9,32 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
-
 	"time"
 
 	"github.com/scottlz0310/mcp-docker/v2/internal/compose"
 	"github.com/scottlz0310/mcp-docker/v2/internal/conformance"
 	"github.com/scottlz0310/mcp-docker/v2/internal/external"
 	"github.com/scottlz0310/mcp-docker/v2/internal/register"
+	"github.com/scottlz0310/mcp-docker/v2/internal/stack"
 )
 
 const usage = `mcp-docker は MCP Docker のスタック運用と補助ワークフローを管理します。
 
 使い方:
-  mcp-docker check-config [--main] [--compose-file path] [--env-file path]
-  mcp-docker start        [--main] [--compose-file path] [--env-file path]
-  mcp-docker stop                  [--compose-file path] [--env-file path]
-  mcp-docker restart      [--main] [--compose-file path] [--env-file path]
-  mcp-docker pull         [--main] [--compose-file path] [--env-file path]
+  mcp-docker check-config  [--main] [--compose-file path] [--env-file path]
+  mcp-docker start         [--main] [--compose-file path] [--env-file path]
+  mcp-docker stop                   [--compose-file path] [--env-file path]
+  mcp-docker restart       [--main] [--compose-file path] [--env-file path]
+  mcp-docker pull          [--main] [--compose-file path] [--env-file path]
+  mcp-docker rotate-secret [--main] [--compose-file path] [--env-file path]
+  mcp-docker setup-tls
   mcp-docker register [--agent <csv>|all] [--server <csv>|all] [--compose path] [--external path] [--profile path] [--interactive] [--yes] [--dry-run] [--prune]
   mcp-docker skill <list|status|install|uninstall> [--agent <csv>|all] [--skill <csv>|all] [--dry-run] [--yes] [--force]
   mcp-docker instruction <configure|status|link|repair> [options]
   mcp-docker reviewgate validate --record <path> --repo <owner/repository> --pr <number> --head-sha <sha>
-  mcp-docker conformance --url <MCP endpoint> [--token-env <環境変数名>] [--resource-uri <URI>] [--wait-for-update] [--require-no-buffering]
+  mcp-docker conformance (--all [--env-file path] | --url <MCP endpoint>) [--token-env <環境変数名>] [--resource-uri <URI>] [--wait-for-update] [--require-no-buffering]
   mcp-docker version
   mcp-docker --version
   mcp-docker -v
@@ -70,6 +73,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.
 		return runRestart(ctx, args[1:], stdout, stderr, stdin)
 	case "pull":
 		return runPull(ctx, args[1:], stdout, stderr, stdin)
+	case "rotate-secret":
+		return runRotateSecret(ctx, args[1:], stdout, stderr, stdin)
+	case "setup-tls":
+		return runSetupTLS(ctx, args[1:], stdout, stderr, stdin)
 	case "register":
 		return runRegister(ctx, args[1:], stdout, stderr, stdin)
 	case "skill":
@@ -91,11 +98,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.
 	}
 }
 
+const defaultAllConformanceTimeout = 45 * time.Second
+
+// verifyConformance / conformanceEnviron はテストで差し替え可能にする。
+var (
+	verifyConformance  = conformance.Verify
+	conformanceEnviron = os.Environ
+)
+
 func runConformance(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("conformance", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	var (
+		allRoutes               bool
+		envFile                 string
 		endpoint                string
 		directEndpoint          string
 		tokenEnv                string
@@ -111,7 +128,9 @@ func runConformance(ctx context.Context, args []string, stdout, stderr io.Writer
 		requireNoBuffering      bool
 		allowUnauthenticated    bool
 	)
-	fs.StringVar(&endpoint, "url", "", "gateway 経由の MCP endpoint URL（必須）")
+	fs.BoolVar(&allRoutes, "all", false, "既定の全 route（thread-owl / review-raven）を順次検証する")
+	fs.StringVar(&envFile, "env-file", stack.DefaultEnvFile, "--all 時にゲートウェイ URL 解決へ使う .env ファイル")
+	fs.StringVar(&endpoint, "url", "", "gateway 経由の MCP endpoint URL（--all 未指定時は必須）")
 	fs.StringVar(&directEndpoint, "direct-url", "", "比較対象の direct MCP endpoint URL")
 	fs.StringVar(&tokenEnv, "token-env", "MCP_E2E_BEARER_TOKEN", "gateway Bearer token を保持する環境変数名")
 	fs.StringVar(&directTokenEnv, "direct-token-env", "", "direct endpoint の Bearer token を保持する環境変数名")
@@ -120,7 +139,7 @@ func runConformance(ctx context.Context, args []string, stdout, stderr io.Writer
 	fs.StringVar(&resourceURI, "resource-uri", "", "resources/read と subscriptions/listen で検証する URI")
 	fs.StringVar(&triggerTool, "trigger-tool", "", "subscription ack 後に呼び出す通知発火用 tool 名")
 	fs.StringVar(&triggerArgumentsJSON, "trigger-args", "{}", "trigger tool に渡す JSON object")
-	fs.DurationVar(&timeout, "timeout", 30*time.Second, "conformance 検証全体の timeout")
+	fs.DurationVar(&timeout, "timeout", 30*time.Second, "conformance 検証全体の timeout（--all 未指定時の既定: 30s、--all 時の既定: 45s）")
 	fs.BoolVar(&waitForUpdate, "wait-for-update", false, "resources/updated を待って resource を再readする")
 	fs.BoolVar(&requireKeepAlive, "require-keepalive", false, "subscription ack 後に SSE keep-alive comment を待つ")
 	fs.BoolVar(&requireNoBuffering, "require-no-buffering", false, "subscription response に X-Accel-Buffering: no を要求する")
@@ -131,8 +150,60 @@ func runConformance(ctx context.Context, args []string, stdout, stderr io.Writer
 	if fs.NArg() != 0 {
 		return fmt.Errorf("想定外の引数です: %s", strings.Join(fs.Args(), " "))
 	}
+
+	explicit := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+
+	if allRoutes {
+		if !explicit["timeout"] {
+			timeout = defaultAllConformanceTimeout
+		}
+		if timeout <= 0 {
+			return errors.New("conformance: --timeout は正の期間を指定してください")
+		}
+		for _, disallowed := range []string{
+			"url", "direct-url", "direct-token-env", "direct-authenticated-user",
+			"resource-uri", "trigger-tool", "trigger-args",
+			"wait-for-update", "require-keepalive", "require-no-buffering",
+		} {
+			if explicit[disallowed] {
+				return fmt.Errorf("conformance: --all と --%s は同時に指定できません", disallowed)
+			}
+		}
+		resolvedEnv, err := stack.ResolveEnv(conformanceEnviron(), envFile, "")
+		if err != nil {
+			return fmt.Errorf("conformance: %w", err)
+		}
+		baseURL := strings.TrimRight(resolvedEnv.GatewayEndpointURL(), "/")
+		token := lookupEnvValue(conformanceEnviron(), tokenEnv)
+		targets := []conformance.Options{
+			{
+				URL:                baseURL + "/mcp/thread-owl",
+				Token:              token,
+				AuthenticatedUser:  authenticatedUser,
+				ResourceURI:        "queue://review/queue",
+				RequireAuth:        !allowUnauthenticated,
+				RequireNoBuffering: true,
+				Output:             stdout,
+			},
+			{
+				URL:               baseURL + "/mcp/review-raven",
+				Token:             token,
+				AuthenticatedUser: authenticatedUser,
+				RequireAuth:       !allowUnauthenticated,
+				Output:            stdout,
+			},
+		}
+		for _, target := range targets {
+			if err := runSingleConformance(ctx, timeout, target, stdout); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	if endpoint == "" {
-		return errors.New("conformance: --url は必須です")
+		return errors.New("conformance: --url は必須です（全既定 route を検証する場合は --all を指定してください）")
 	}
 	if timeout <= 0 {
 		return errors.New("conformance: --timeout は正の期間を指定してください")
@@ -149,14 +220,11 @@ func runConformance(ctx context.Context, args []string, stdout, stderr io.Writer
 		return errors.New("conformance: --trigger-args はJSON objectで指定してください")
 	}
 
-	verifyCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	fmt.Fprintf(stdout, "MCP %s conformance: %s\n", conformance.ProtocolVersion, endpoint)
-	err := conformance.Verify(verifyCtx, conformance.Options{
+	return runSingleConformance(ctx, timeout, conformance.Options{
 		URL:                     endpoint,
 		DirectURL:               directEndpoint,
-		Token:                   os.Getenv(tokenEnv),
-		DirectToken:             os.Getenv(directTokenEnv),
+		Token:                   lookupEnvValue(conformanceEnviron(), tokenEnv),
+		DirectToken:             lookupEnvValue(conformanceEnviron(), directTokenEnv),
 		AuthenticatedUser:       authenticatedUser,
 		DirectAuthenticatedUser: directAuthenticatedUser,
 		ResourceURI:             resourceURI,
@@ -167,12 +235,39 @@ func runConformance(ctx context.Context, args []string, stdout, stderr io.Writer
 		TriggerTool:             triggerTool,
 		TriggerArguments:        triggerArguments,
 		Output:                  stdout,
-	})
-	if err != nil {
+	}, stdout)
+}
+
+func runSingleConformance(ctx context.Context, timeout time.Duration, opts conformance.Options, stdout io.Writer) error {
+	verifyCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	fmt.Fprintf(stdout, "MCP %s conformance: %s\n", conformance.ProtocolVersion, opts.URL)
+	if err := verifyConformance(verifyCtx, opts); err != nil {
 		return fmt.Errorf("conformance: %w", err)
 	}
 	fmt.Fprintln(stdout, "MCP conformance 検証に合格しました")
 	return nil
+}
+
+func lookupEnvValue(environ []string, key string) string {
+	if key == "" {
+		return ""
+	}
+	for _, entry := range environ {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && k == key {
+			return v
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for _, entry := range environ {
+			k, v, ok := strings.Cut(entry, "=")
+			if ok && strings.EqualFold(k, key) {
+				return v
+			}
+		}
+	}
+	return ""
 }
 
 func runRegister(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader) error {

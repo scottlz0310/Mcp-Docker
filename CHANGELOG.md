@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mcp-docker` CLI に補助運用サブコマンド（`rotate-secret` / `setup-tls`）および `conformance --all`（既定の `thread-owl` / `review-raven` 2 route 一括検証）を追加した（#454）。
 - `mcp-docker` CLI にスタック運用ライフサイクル系サブコマンド（`check-config` / `start` / `stop` / `restart` / `pull`、`--main` オプション含む）と共通 `.env` ローダー（実環境変数優先・秘密鍵の `.env` 読み込み禁止・`COMPOSE_FILE` 既定固定）を追加した（#454）。
 
 ### Fixed
