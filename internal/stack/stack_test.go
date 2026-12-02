@@ -216,13 +216,33 @@ func TestStartAndRestartLifecycle(t *testing.T) {
 
 			var upCall recordedCall
 			if tc.action == "restart" {
-				if len(runner.calls) != 3 {
-					t.Fatalf("restart は 3 呼び出し（config/down/up）のはず: got %d", len(runner.calls))
+				if tc.mainBuild {
+					if len(runner.calls) != 6 {
+						t.Fatalf("restart --main は 6 呼び出し（config/image inspect×3/down/up）のはず: got %d (%+v)", len(runner.calls), runner.calls)
+					}
+					wantInspect := [][]string{
+						{"image", "inspect", DefaultMainGatewayImage},
+						{"image", "inspect", DefaultMainReviewRavenImage},
+						{"image", "inspect", DefaultMainThreadOwlImage},
+					}
+					for i, want := range wantInspect {
+						if !reflect.DeepEqual(runner.calls[i+1].args, want) {
+							t.Fatalf("call[%d] args = %v, want %v", i+1, runner.calls[i+1].args, want)
+						}
+					}
+					if !reflect.DeepEqual(runner.calls[4].args, []string{"compose", "--profile", "*", "down", "--remove-orphans"}) {
+						t.Fatalf("5 番目の呼び出しが全 profile down --remove-orphans ではありません: %v", runner.calls[4].args)
+					}
+					upCall = runner.calls[5]
+				} else {
+					if len(runner.calls) != 3 {
+						t.Fatalf("restart は 3 呼び出し（config/down/up）のはず: got %d", len(runner.calls))
+					}
+					if !reflect.DeepEqual(runner.calls[1].args, []string{"compose", "--profile", "*", "down", "--remove-orphans"}) {
+						t.Fatalf("2 番目の呼び出しが全 profile down --remove-orphans ではありません: %v", runner.calls[1].args)
+					}
+					upCall = runner.calls[2]
 				}
-				if !reflect.DeepEqual(runner.calls[1].args, []string{"compose", "--profile", "*", "down", "--remove-orphans"}) {
-					t.Fatalf("2 番目の呼び出しが全 profile down --remove-orphans ではありません: %v", runner.calls[1].args)
-				}
-				upCall = runner.calls[2]
 			} else {
 				if len(runner.calls) != 2 {
 					t.Fatalf("start は 2 呼び出し（config/up）のはず: got %d", len(runner.calls))
@@ -249,6 +269,58 @@ func TestStartAndRestartLifecycle(t *testing.T) {
 			}
 			if !strings.Contains(stdout.String(), "https://localhost:8080") {
 				t.Fatalf("エンドポイント URL が出力されていません: %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestRestartMainRejectsMissingLocalImageBeforeStopping(t *testing.T) {
+	cases := []struct {
+		name    string
+		missing string
+		output  string
+		wantErr string
+	}{
+		{
+			name:    "mcp-gateway 不足",
+			missing: DefaultMainGatewayImage,
+			output:  "Error response from daemon: No such image: " + DefaultMainGatewayImage + "\n",
+			wantErr: "mcp-docker pull --main",
+		},
+		{
+			name:    "review-raven 不足",
+			missing: DefaultMainReviewRavenImage,
+			output:  "Error response from daemon: No such image: " + DefaultMainReviewRavenImage + "\n",
+			wantErr: "mcp-docker pull --main",
+		},
+		{
+			name:    "thread-owl 不足",
+			missing: DefaultMainThreadOwlImage,
+			output:  "Error response from daemon: No such image: " + DefaultMainThreadOwlImage + "\n",
+			wantErr: "mcp-docker pull --main",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &fakeRunner{
+				onOutput: func(spec CommandSpec) ([]byte, error) {
+					if len(spec.Args) == 3 && spec.Args[0] == "image" && spec.Args[1] == "inspect" && spec.Args[2] == tc.missing {
+						return []byte(tc.output), errors.New("exit status 1")
+					}
+					return []byte("[]\n"), nil
+				},
+			}
+			mgr := &Manager{WorkDir: t.TempDir(), Environ: validBaseEnviron(), Runner: runner}
+			err := mgr.Restart(context.Background(), StartOptions{Main: true})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+			}
+			for _, call := range runner.calls {
+				joined := strings.Join(call.args, " ")
+				if strings.Contains(joined, "down") || strings.Contains(joined, " up") {
+					t.Fatalf("イメージ不足時にコンテナ操作が呼ばれました: %s", joined)
+				}
 			}
 		})
 	}

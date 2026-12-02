@@ -77,6 +77,9 @@ func TestStackSubcommandsCLI(t *testing.T) {
 			args: []string{"restart", "--main"},
 			wantCalls: [][]string{
 				{"compose", "config", "--quiet"},
+				{"image", "inspect", stack.DefaultMainGatewayImage},
+				{"image", "inspect", stack.DefaultMainReviewRavenImage},
+				{"image", "inspect", stack.DefaultMainThreadOwlImage},
 				{"compose", "--profile", "*", "down", "--remove-orphans"},
 				{"compose", "up", "-d", "--pull", "never", "--remove-orphans", "review-raven", "thread-owl", "mcp-gateway"},
 			},
@@ -151,10 +154,14 @@ func TestRotateSecretAndSetupTLSCLI(t *testing.T) {
 	t.Run("rotate-secret --main", func(t *testing.T) {
 		runner := &cliFakeRunner{
 			onOutput: func(spec stack.CommandSpec) ([]byte, error) {
-				if spec.Args[0] == "compose" {
-					return []byte("name: cli-proj\n"), nil
+				switch spec.Args[0] {
+				case "image":
+					return []byte("[]\n"), nil
+				case "compose":
+					return []byte(`{"volumes":{"mcp-gateway-data":{"name":"cli-proj_mcp-gateway-data","driver":"local"}}}`), nil
+				default:
+					return []byte(`[{"Name":"cli-proj_mcp-gateway-data"}]`), nil
 				}
-				return []byte("cli-proj_mcp-gateway-data\n"), nil
 			},
 		}
 		dir := t.TempDir()
@@ -175,12 +182,12 @@ func TestRotateSecretAndSetupTLSCLI(t *testing.T) {
 		if err := run(context.Background(), []string{"rotate-secret", "--main"}, &stdout, &stderr, strings.NewReader("")); err != nil {
 			t.Fatalf("rotate-secret --main failed: %v", err)
 		}
-		if len(runner.calls) != 6 {
-			t.Fatalf("expected 6 calls, got %d: %v", len(runner.calls), runner.calls)
+		if len(runner.calls) != 9 {
+			t.Fatalf("expected 9 calls, got %d: %v", len(runner.calls), runner.calls)
 		}
 		wantUp := []string{"compose", "up", "-d", "--pull", "never", "--remove-orphans", "review-raven", "thread-owl", "mcp-gateway"}
-		if !reflect.DeepEqual(runner.calls[5], wantUp) {
-			t.Fatalf("up args = %v, want %v", runner.calls[5], wantUp)
+		if !reflect.DeepEqual(runner.calls[8], wantUp) {
+			t.Fatalf("up args = %v, want %v", runner.calls[8], wantUp)
 		}
 	})
 
