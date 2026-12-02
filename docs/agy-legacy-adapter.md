@@ -41,8 +41,8 @@
 4. 対象を確認して agy に登録する。既存の gateway URL と OAuth 認証を使用する。
 
    ```sh
-   make register-antigravity REGISTER_FLAGS="--server thread-owl,review-raven --dry-run"
-   make register-antigravity REGISTER_FLAGS="--server thread-owl,review-raven --yes"
+   mcp-docker register --agent antigravity --server thread-owl,review-raven --dry-run
+   mcp-docker register --agent antigravity --server thread-owl,review-raven --yes
    agy mcp list
    ```
 

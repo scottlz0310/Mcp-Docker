@@ -10,7 +10,7 @@
       3. ./config/certs/ への localhost / 127.0.0.1 宛て証明書の生成
       4. .env の自動構成（MCP_GATEWAY_PUBLIC_URL / TLS パス / NODE_EXTRA_CA_CERTS）
 
-    実行方法: make setup-tls
+    実行方法: mcp-docker setup-tls
     関連: Mcp-Docker#202 / mcp-gateway#201
 #>
 [CmdletBinding()]
@@ -173,5 +173,5 @@ Write-Host ''
 Write-Host '次のステップ:'
 Write-Host "  1. GitHub App の Callback URL を https://localhost:$port/callback と"
 Write-Host "     https://localhost:$port/device_callback に更新してください"
-Write-Host '  2. make restart-gateway でサービスを再起動してください'
-Write-Host "  3. IDE / CLI の MCP エンドポイントを https://localhost:$port/... に更新してください（make register-all）"
+Write-Host '  2. mcp-docker restart でサービスを再起動してください'
+Write-Host "  3. IDE / CLI の MCP エンドポイントを https://localhost:$port/... に更新してください（mcp-docker register --agent all --yes）"

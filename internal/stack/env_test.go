@@ -232,6 +232,30 @@ func TestGatewayEndpointURL(t *testing.T) {
 	}
 }
 
+func TestResolvedEnvLookup(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	if err := os.WriteFile(envPath, []byte("MCP_GATEWAY_PUBLIC_URL=https://localhost:8080\nREVIEW_RAVEN_PROXY_SECRET=from-dotenv-must-be-ignored\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := ResolveEnv([]string{"MCP_GATEWAY_PORT=9443"}, envPath, "")
+	if err != nil {
+		t.Fatalf("ResolveEnv: %v", err)
+	}
+	if v, ok := resolved.Lookup("MCP_GATEWAY_PUBLIC_URL"); !ok || v != "https://localhost:8080" {
+		t.Fatalf("Lookup(MCP_GATEWAY_PUBLIC_URL) = (%q, %v), want (https://localhost:8080, true)", v, ok)
+	}
+	if v, ok := resolved.Lookup("MCP_GATEWAY_PORT"); !ok || v != "9443" {
+		t.Fatalf("Lookup(MCP_GATEWAY_PORT) = (%q, %v), want (9443, true)", v, ok)
+	}
+	if v, _ := resolved.Lookup("REVIEW_RAVEN_PROXY_SECRET"); v != "" {
+		t.Fatalf("Lookup(REVIEW_RAVEN_PROXY_SECRET) = %q, want empty", v)
+	}
+	if _, ok := resolved.Lookup("NON_EXISTENT_VAR"); ok {
+		t.Fatal("expected NON_EXISTENT_VAR not found")
+	}
+}
+
 func findEnvValuesFold(environ []string, target string) []string {
 	var out []string
 	for _, entry := range environ {

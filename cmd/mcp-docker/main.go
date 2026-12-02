@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -30,7 +31,7 @@ const usage = `mcp-docker は MCP Docker のスタック運用と補助ワーク
   mcp-docker pull          [--main] [--compose-file path] [--env-file path]
   mcp-docker rotate-secret [--main] [--compose-file path] [--env-file path]
   mcp-docker setup-tls
-  mcp-docker register [--agent <csv>|all] [--server <csv>|all] [--compose path] [--external path] [--profile path] [--interactive] [--yes] [--dry-run] [--prune]
+  mcp-docker register [--agent <csv>|all] [--server <csv>|all] [--compose path] [--env-file path] [--external path] [--profile path] [--interactive] [--yes] [--dry-run] [--prune]
   mcp-docker skill <list|status|install|uninstall> [--agent <csv>|all] [--skill <csv>|all] [--dry-run] [--yes] [--force]
   mcp-docker instruction <configure|status|link|repair> [options]
   mcp-docker reviewgate validate --record <path> --repo <owner/repository> --pr <number> --head-sha <sha>
@@ -100,10 +101,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.
 
 const defaultAllConformanceTimeout = 45 * time.Second
 
-// verifyConformance / conformanceEnviron はテストで差し替え可能にする。
+// verifyConformance / conformanceEnviron / registerEnviron はテストで差し替え可能にする。
 var (
 	verifyConformance  = conformance.Verify
 	conformanceEnviron = os.Environ
+	registerEnviron    = os.Environ
 )
 
 func runConformance(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -278,6 +280,7 @@ func runRegister(ctx context.Context, args []string, stdout, stderr io.Writer, s
 	fs.StringVar(&opts.agent, "agent", "all", "登録対象エージェント（カンマ区切り可）: claude, copilot, codex, antigravity, all")
 	fs.StringVar(&opts.server, "server", "all", "登録対象 MCP サーバー（カンマ区切り可）: <name>, all")
 	fs.StringVar(&opts.composePath, "compose", "docker-compose.yml", "読み込む docker compose ファイル")
+	fs.StringVar(&opts.envFile, "env-file", "", "ゲートウェイ URL 解決にフォールバック参照する .env ファイル（未指定時は compose ファイルと同階層の .env）")
 	fs.StringVar(&opts.externalPath, "external", "config/mcp-external.yml", "外部 MCP サーバー定義ファイル")
 	fs.StringVar(&opts.profilePath, "profile", defaultProfilePath, "agent ごとに登録する MCP サーバーを宣言するプロファイル（既定のパスは、無ければ使わない）")
 	fs.BoolVar(&opts.yes, "yes", false, "サジェスト名を確認なしで採用")
@@ -308,7 +311,16 @@ func runRegister(ctx context.Context, args []string, stdout, stderr io.Writer, s
 		useInteractive = true
 	}
 
-	servers, err := loadServers(opts.composePath, opts.externalPath)
+	envFile := strings.TrimSpace(opts.envFile)
+	if envFile == "" {
+		envFile = filepath.Join(filepath.Dir(opts.composePath), stack.DefaultEnvFile)
+	}
+	resolvedEnv, err := stack.ResolveEnv(registerEnviron(), envFile, opts.composePath)
+	if err != nil {
+		return err
+	}
+
+	servers, err := loadServers(opts.composePath, opts.externalPath, resolvedEnv.Lookup)
 	if err != nil {
 		return err
 	}
@@ -369,7 +381,7 @@ func runRegister(ctx context.Context, args []string, stdout, stderr io.Writer, s
 	pruneEnabled := opts.prune || useInteractive
 	var gatewayOrigins []string
 	if pruneEnabled {
-		gatewayOrigins, err = compose.GatewayOrigins(opts.composePath)
+		gatewayOrigins, err = compose.GatewayOriginsWithLookup(opts.composePath, resolvedEnv.Lookup)
 		if err != nil {
 			return err
 		}
@@ -476,6 +488,7 @@ type registerOptions struct {
 	agent        string
 	server       string
 	composePath  string
+	envFile      string
 	externalPath string
 	profilePath  string
 	yes          bool
@@ -484,8 +497,8 @@ type registerOptions struct {
 	prune        bool
 }
 
-func loadServers(composePath, externalPath string) ([]register.Server, error) {
-	composeServers, err := compose.Load(composePath)
+func loadServers(composePath, externalPath string, lookup func(string) (string, bool)) ([]register.Server, error) {
+	composeServers, err := compose.LoadWithLookup(composePath, lookup)
 	if err != nil {
 		return nil, err
 	}

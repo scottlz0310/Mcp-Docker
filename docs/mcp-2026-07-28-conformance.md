@@ -41,14 +41,14 @@ token は `MCP_E2E_BEARER_TOKEN` に設定する。値を command line に渡し
 
 ```powershell
 $env:MCP_E2E_BEARER_TOKEN = "<gateway-issued bearer token>"
-make mcp-conformance
+mcp-docker conformance --all
 ```
 
 個別実行もできる。
 
 ```powershell
-make mcp-conformance-thread-owl
-make mcp-conformance-review-raven
+mcp-docker conformance --url "https://localhost:8080/mcp/thread-owl" --resource-uri "queue://review/queue" --require-no-buffering --timeout 45s
+mcp-docker conformance --url "https://localhost:8080/mcp/review-raven" --timeout 45s
 ```
 
 既定では read-only 検証を行う。thread-owl では subscription ack を確認した直後に client 側から stream を閉じる。
@@ -122,4 +122,4 @@ direct endpoint を primary `--url` として単独診断する場合は、対�
 
 単体テストでは in-process HTTP/SSE server を使い、header、status、subscription ID、keep-alive、notification flow を固定する。
 実 route の検証は gateway token と実コンテナを必要とするため、secret を持たない通常の Pull Request CI では実行しない。
-リリース前または横断 migration の closeout 時に `make mcp-conformance` を実行し、結果を Issue / handoff に記録する。
+リリース前または横断 migration の closeout 時に `mcp-docker conformance --all` を実行し、結果を Issue / handoff に記録する。

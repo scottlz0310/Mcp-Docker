@@ -301,3 +301,84 @@ func TestConformanceAllCLI(t *testing.T) {
 		}
 	})
 }
+
+func TestRegisterDotEnvURLResolution(t *testing.T) {
+	origEnv := registerEnviron
+	t.Cleanup(func() { registerEnviron = origEnv })
+
+	composeBody := `services:
+  mcp-gateway:
+    environment:
+      ROUTE_REVIEW_RAVEN: /mcp/review-raven|http://review-raven:8083/mcp
+`
+	cases := []struct {
+		name        string
+		environ     []string
+		dotEnv      string
+		customEnv   bool
+		wantURLPart string
+	}{
+		{
+			name:        "compose と同階層の .env から MCP_GATEWAY_PUBLIC_URL を解決する",
+			environ:     []string{},
+			dotEnv:      "MCP_GATEWAY_PUBLIC_URL=https://localhost:8080\n",
+			wantURLPart: "https://localhost:8080/mcp/review-raven",
+		},
+		{
+			name:        "実環境変数が .env より優先される",
+			environ:     []string{"MCP_GATEWAY_PUBLIC_URL=https://env.example.test:9443"},
+			dotEnv:      "MCP_GATEWAY_PUBLIC_URL=https://localhost:8080\n",
+			wantURLPart: "https://env.example.test:9443/mcp/review-raven",
+		},
+		{
+			name:        "--env-file で明示したファイルから解決する",
+			environ:     []string{},
+			dotEnv:      "MCP_GATEWAY_PORT=18080\n",
+			customEnv:   true,
+			wantURLPart: "http://127.0.0.1:18080/mcp/review-raven",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			composePath := filepath.Join(dir, "docker-compose.yml")
+			externalPath := filepath.Join(dir, "mcp-external.yml")
+			if err := os.WriteFile(composePath, []byte(composeBody), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(externalPath, []byte("servers: []\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{
+				"register",
+				"--dry-run",
+				"--agent", "claude",
+				"--server", "review-raven",
+				"--compose", composePath,
+				"--external", externalPath,
+			}
+			if tc.customEnv {
+				customPath := filepath.Join(dir, "custom.env")
+				if err := os.WriteFile(customPath, []byte(tc.dotEnv), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--env-file", customPath)
+			} else if tc.dotEnv != "" {
+				if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(tc.dotEnv), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			registerEnviron = func() []string { return tc.environ }
+
+			var stdout, stderr bytes.Buffer
+			if err := run(context.Background(), args, &stdout, &stderr, strings.NewReader("")); err != nil {
+				t.Fatalf("register --dry-run failed: %v (stderr=%s)", err, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), tc.wantURLPart) {
+				t.Fatalf("stdout = %q, want URL %q", stdout.String(), tc.wantURLPart)
+			}
+		})
+	}
+}

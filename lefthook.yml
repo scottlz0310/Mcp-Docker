@@ -17,8 +17,11 @@ pre-commit:
 
 pre-push:
   jobs:
-    - name: lint
-      run: make lint
+    - name: lint-shell
+      run: bash scripts/lint-shell.sh
+
+    - name: lint-go
+      run: golangci-lint run ./...
 
     - name: test-go
-      run: make test-go
+      run: go test ./...

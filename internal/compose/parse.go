@@ -25,11 +25,19 @@ type composeService struct {
 }
 
 func Load(path string) ([]register.Server, error) {
+	return LoadWithLookup(path, os.LookupEnv)
+}
+
+// LoadWithLookup は指定した環境変数参照関数を用いて compose ファイルから ROUTE_* を読み込む。
+func LoadWithLookup(path string, lookup func(string) (string, bool)) ([]register.Server, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return Parse(data, os.LookupEnv)
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	return Parse(data, lookup)
 }
 
 func Parse(data []byte, lookup func(string) (string, bool)) ([]register.Server, error) {
@@ -85,11 +93,19 @@ func Parse(data []byte, lookup func(string) (string, bool)) ([]register.Server, 
 // GatewayOrigins は register が生成しうる URL の接頭辞の集合
 // （MCP_GATEWAY_PUBLIC_URL 由来の origin と、既定の http://127.0.0.1:<port>/）を返す。
 func GatewayOrigins(path string) ([]string, error) {
+	return GatewayOriginsWithLookup(path, os.LookupEnv)
+}
+
+// GatewayOriginsWithLookup は指定した環境変数参照関数を用いて既知の gateway origin を返す。
+func GatewayOriginsWithLookup(path string, lookup func(string) (string, bool)) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return gatewayOrigins(data, os.LookupEnv)
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	return gatewayOrigins(data, lookup)
 }
 
 // gatewayOrigins は現在の origin に加え、常に導出可能なデフォルト origin
@@ -113,7 +129,7 @@ func gatewayOrigins(data []byte, lookup func(string) (string, bool)) ([]string, 
 // MCP_GATEWAY_PUBLIC_URL → MCP_GATEWAY_BASE_URL（旧名）→ http://127.0.0.1:<port>
 // の順で解決する。docker-compose.yml の environment 値はネスト変数展開
 // （${A:-${B:-...}}）を含み expandComposeVars では正しく展開できないため、
-// 実環境変数のみを参照する（make 経由の実行では Makefile が .env から export する）。
+// lookup 経由（実環境変数優先＋.env フォールバック）の値のみを参照する。
 func gatewayBaseURL(env map[string]string, lookup func(string) (string, bool)) string {
 	for _, key := range []string{"MCP_GATEWAY_PUBLIC_URL", "MCP_GATEWAY_BASE_URL"} {
 		if val, ok := lookup(key); ok && strings.TrimSpace(val) != "" {

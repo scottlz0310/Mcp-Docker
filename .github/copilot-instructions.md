@@ -3,8 +3,8 @@
 ## Architecture
 
 ```
-CLI clients (Claude CLI / GitHub Copilot CLI / Codex CLI)
-  ↓ HTTP (port 8080)
+CLI clients (Claude CLI / GitHub Copilot CLI / Codex CLI / Antigravity CLI)
+  ↓ HTTP/HTTPS (port 8080)
 Docker: ghcr.io/scottlz0310/mcp-gateway:latest  ← OAuth 2.0 ゲートウェイ（compose デフォルト）
   ↓ /mcp/review-raven   ↓ /mcp/thread-owl
 review-raven            thread-owl
@@ -15,26 +15,29 @@ GitHub API (REST v3 + GraphQL v4)
 ## Build & Test Commands
 
 ```bash
-# Service lifecycle
-make start-gateway   # Pull + start (official image)
-make stop
-make restart
-make logs
-make status
+# Service lifecycle (mcp-docker CLI)
+mcp-docker check-config [--main]   # 資格情報と Compose 定義を検証（秘密値を表示しない）
+mcp-docker start [--main]          # サービス起動（--main は pull なしローカル開発版起動）
+mcp-docker stop                    # 全サービス停止（旧構成の孤立コンテナ含む）
+mcp-docker restart [--main]        # 検証後に停止・再起動
+mcp-docker pull [--main]           # イメージ取得
+mcp-docker rotate-secret [--main]  # config.yaml のみ削除（tokens.db 保持）して再起動
+mcp-docker setup-tls               # ローカル HTTPS (TLS) セットアップ（Windows / pwsh）
 
-# Testing
-make test-shell      # BATS shell tests (tests/shell/)
-make lint            # All linting
-make lint-shell      # Shell script lint (shellcheck)
+# Container inspection (docker compose)
+docker compose ps
+docker compose logs -f mcp-gateway
 
-# Validation
-make health-check             # コンテナ・HTTP endpoint を確認
-make mcp-conformance          # 実routeのMCP 2026-07-28契約を確認（MCP_E2E_BEARER_TOKENが必要）
-make register-all REGISTER_FLAGS=--dry-run
+# Validation & registration
+mcp-docker conformance --all                  # 実routeのMCP 2026-07-28契約を確認（MCP_E2E_BEARER_TOKENが必要）
+mcp-docker register --agent all --dry-run
 
-# Cleanup
-make clean           # Containers + volumes (keeps images)
-make clean-all       # Full cleanup including images
+# Development & testing
+go build ./cmd/mcp-docker                     # Go CLI ビルド
+go test ./...                                 # Go テスト
+golangci-lint run ./...                       # Go 静的解析
+bash scripts/lint-shell.sh                    # シェルスクリプト lint (shellcheck)
+bats tests/shell/*.bats                       # BATS シェルテスト (tests/shell/)
 ```
 
 ## Conventions
@@ -42,16 +45,16 @@ make clean-all       # Full cleanup including images
 - **GitHub MCP は撤去済み**: gateway の `/mcp/github` route と `github-mcp` サービスは無い。gateway は GitHub App の installation token を使わないので、`GITHUB_APP_*`・`GITHUB_APP_PRIVATE_KEY_B64`・`MCP_GATEWAY_INTERNAL_SECRET` を gateway へ渡さない。GPAT を構成や各コンテナへ渡さない。
 - **Port**: CLI clients connect to `mcp-gateway` on port `8080` (`MCP_GATEWAY_PORT`). `review-raven` runs on internal port `8083` (`REVIEW_RAVEN_PORT`, also not exposed to host; reachable only via the gateway).
 - **Image override**: Set `GITHUB_MCP_GATEWAY_IMAGE` to swap the default `mcp-gateway` image.
-- **Documentation language**: User-facing docs, Makefile help output, and messages are written in Japanese.
-- **Registration**: Use `mcp-docker register` or `make register-*` for Claude CLI, GitHub Copilot CLI, and Codex CLI.
+- **Documentation language**: User-facing docs, CLI help output, and messages are written in Japanese.
+- **Registration**: Use `mcp-docker register` for Claude CLI, GitHub Copilot CLI, Codex CLI, and Antigravity CLI.
 
 ## Key Files
 
 | File | Role |
 |------|------|
 | `docker-compose.yml` | Primary compose (official image, resource limits, log rotation) |
-| `cmd/mcp-docker/` | CLI registration orchestrator |
-| `scripts/health-check.sh` | Host-side container and gateway health checks |
+| `cmd/mcp-docker/` | CLI entrypoint (stack lifecycle, register, skill, instruction, reviewgate, conformance) |
+| `internal/stack/` | Safe `.env` loader, credential check, stack lifecycle, secret rotation, TLS setup |
 | `internal/conformance/` | MCP 2026-07-28 HTTP/SSE conformance client and tests |
 
 ## Gotchas

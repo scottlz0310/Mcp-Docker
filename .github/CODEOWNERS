@@ -8,7 +8,6 @@ docker-compose.yml @scottlz0310
 
 # Scripts and automation
 scripts/ @scottlz0310
-Makefile @scottlz0310
 
 # Tests
 tests/ @scottlz0310

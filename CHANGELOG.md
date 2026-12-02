@@ -12,12 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mcp-docker` CLI に補助運用サブコマンド（`rotate-secret` / `setup-tls`）および `conformance --all`（既定の `thread-owl` / `review-raven` 2 route 一括検証）を追加した（#454）。
 - `mcp-docker` CLI にスタック運用ライフサイクル系サブコマンド（`check-config` / `start` / `stop` / `restart` / `pull`、`--main` オプション含む）と共通 `.env` ローダー（実環境変数優先・秘密鍵の `.env` 読み込み禁止・`COMPOSE_FILE` 既定固定）を追加した（#454）。
 
+### Changed
+
+- `mcp-docker register` が `Makefile` なし単体実行時にも実環境変数優先で `.env`（既定は `--compose` と同階層の `.env`、`--env-file` 指定可）から `MCP_GATEWAY_PUBLIC_URL` / `MCP_GATEWAY_BASE_URL` / `MCP_GATEWAY_PORT` をフォールバック解決するよう改善した（#454）。
+- `lefthook.yml` の pre-push フックおよび各種ドキュメント・案内メッセージを `mcp-docker` CLI と標準ツールコマンド（`docker compose`, `go test`, `golangci-lint`, `bash scripts/lint-shell.sh`, `bats`）へ移行した（#454）。
+
 ### Fixed
 
 - `internal/skill/client_binary_test.go` の `TestAntigravityBinarySkillPathMatch` が `agy` バイナリ内の先頭マッチのみを比較して文字列配置順に依存していた問題を修正し、全候補の中に定義パスが含まれることを検証するようにした（#451）。
 
 ### Removed
 
+- `Makefile`、吸収済み／役割重複スクリプト 5 本（`scripts/check-review-raven-app.sh` / `scripts/health-check.sh` / `scripts/rotate-secret.sh` / `scripts/require-pwsh.sh` / `scripts/verify-mcp-endpoint.js`）、および `Makefile` 検証専用テスト（`internal/compose/make_app_test.go`・`tests/shell/test_scripts.bats` 内の該当ケース）を廃止した。運用コマンドは `mcp-docker` CLI、状態確認・ログ・開発タスクは `docker compose`・Go/Shell 標準コマンドへ移行した（#454）。
 - 未使用の `playwright-mcp` サービス定義、`mcp-gateway` の `ROUTE_PLAYWRIGHT` / `depends_on.playwright-mcp`、`internal/stack` および `Makefile` の Playwright 任意起動・`:main` フォールバック処理、`scripts/pull-playwright-main.sh` / `scripts/select-playwright-main-image.sh` を撤去し、現行の 3 サービス構成（`mcp-gateway` / `review-raven` / `thread-owl`）に整理した（#456）。
 - CodeQL の既定セットアップ移行に伴い無効化された `.github/workflows/codeql.yml` を削除した（#450）。
 

@@ -36,14 +36,14 @@ services:
       - MCP_GATEWAY_AUTH_AUDIT_LOG_PATH=${MCP_GATEWAY_AUTH_AUDIT_LOG_PATH:-/data/logs/auth-audit.jsonl}
       - MCP_GATEWAY_GITHUB_REFRESH_ENABLED=${MCP_GATEWAY_GITHUB_REFRESH_ENABLED:-true}
       - GATEWAY_LEGACY_ADAPTER_ENABLED=${GATEWAY_LEGACY_ADAPTER_ENABLED:-false}
-      # ローカル HTTPS (TLS) 終端。make setup-tls が .env に設定する。
+      # ローカル HTTPS (TLS) 終端。mcp-docker setup-tls が .env に設定する。
       # 両方とも空の場合、gateway は従来どおり HTTP で listen する。
       - MCP_GATEWAY_TLS_CERT_PATH=${MCP_GATEWAY_TLS_CERT_PATH:-}
       - MCP_GATEWAY_TLS_KEY_PATH=${MCP_GATEWAY_TLS_KEY_PATH:-}
 
     volumes:
       - mcp-gateway-data:/data
-      # TLS 証明書（make setup-tls で生成）。Go プロセスのデッドロックを避けるため
+      # TLS 証明書（mcp-docker setup-tls で生成）。Go プロセスのデッドロックを避けるため
       # ファイル単体ではなく親ディレクトリ単位でマウントする。
       - ./config/certs:/data/certs:ro
 

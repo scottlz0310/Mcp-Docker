@@ -189,6 +189,22 @@ func (r *ResolvedEnv) Get(key string) string {
 	return r.values[key]
 }
 
+// Lookup は解決済みの環境変数を os.LookupEnv 互換のシグネチャで返す。
+// 実環境変数を優先し、許可済み設定キーのみ .env フォールバック値を返す。
+func (r *ResolvedEnv) Lookup(key string) (string, bool) {
+	if v, ok := r.values[key]; ok {
+		return v, true
+	}
+	if runtime.GOOS == "windows" {
+		for k, v := range r.values {
+			if strings.EqualFold(k, key) {
+				return v, true
+			}
+		}
+	}
+	return "", false
+}
+
 // GatewayEndpointURL は起動完了メッセージ等で表示する gateway のベース URL を返す。
 func (r *ResolvedEnv) GatewayEndpointURL() string {
 	if u := firstNonEmpty(r.values["MCP_GATEWAY_PUBLIC_URL"], r.values["MCP_GATEWAY_BASE_URL"]); u != "" {

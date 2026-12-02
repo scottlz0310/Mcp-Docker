@@ -54,18 +54,21 @@ cp .env.template .env
 #   REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64 / REVIEW_RAVEN_PROXY_SECRET（必ず保管庫から環境変数へ注入）
 # 例: Bitwarden に env:<変数名> の項目（カスタムフィールド value に値）を作り、dsx-env で注入する
 # 置き場の考え方は docs/github-app-setup.md の「資格情報の置き場」を参照
-# ※ review-raven の App 秘密鍵・proxy 共有鍵は、.envからmakeへ読みません。未設定なら停止・起動前に検証で失敗します。
+# ※ review-raven の App 秘密鍵・proxy 共有鍵は、.env から mcp-docker へ読みません。未設定なら停止・起動前に検証で失敗します。
 # ※ review-raven では OAuth を mcp-gateway が一元管理します。
 # ※ GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET の個別設定は不要です。
 # ※ 新規設定には canonical 名の OAUTH_* を使用してください。
 
-# 4. 全サービス起動
-make start-gateway
+# 4. mcp-docker CLI をインストール（または go build -o ./bin/mcp-docker ./cmd/mcp-docker）
+go install github.com/scottlz0310/mcp-docker/v2/cmd/mcp-docker@latest
+
+# 5. 全サービス起動
+mcp-docker start
 ```
 
 ### GitHub App 登録
 
-review-ravenは標準Composeで専用Appを使います。[専用Appの資格情報・make運用](docs/review-raven-app-auth.md)を参照してください。`COMPOSE_FILE`の手動指定は不要です。makeは標準Composeを選択し、設定検証後に起動・再起動します。review-ravenの既定イメージは専用App対応を公開済みの`:main`です。
+review-ravenは標準Composeで専用Appを使います。[専用Appの資格情報・運用](docs/review-raven-app-auth.md)を参照してください。`COMPOSE_FILE`の手動指定は不要です。`mcp-docker`は既定で標準Composeを選択し、設定検証後に起動・再起動します。review-ravenの既定イメージは専用App対応を公開済みの`:main`です。
 
 2026-11-01の利用者決定により、認証付き内部連携は廃案とし専用route・設定・token発行手順を撤去しました。各GitHub Appの投稿者検証、Squirrelの同一PC公開JSON、既存queue/review statusを使う現行運用を維持します。
 
@@ -79,13 +82,13 @@ mcp-gateway 経由で接続するには GitHub App が必要です。要点：
 
 画面遷移・入力フィールド・Permissions の詳細は **[docs/github-app-setup.md](docs/github-app-setup.md)** を参照してください。
 
-> GitHub OAuth App から移行する場合は、環境変数の `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` を GitHub App の値に置き換えます（`.env` に旧い値が残っていれば、削除します。環境変数が入っていない実行で、旧い値が使われるため）。既存 `.env` の旧 `GITHUB_MCP_CLIENT_ID` / `GITHUB_MCP_CLIENT_SECRET` は `make` 実行時の移行フォールバックとしてのみ読み取られ、gateway へ旧名のまま渡されません。
+> GitHub OAuth App から移行する場合は、環境変数の `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` を GitHub App の値に置き換えます（`.env` に旧い値が残っていれば、削除します。環境変数が入っていない実行で、旧い値が使われるため）。既存 `.env` の旧 `GITHUB_MCP_CLIENT_ID` / `GITHUB_MCP_CLIENT_SECRET` は `mcp-docker` 実行時の移行フォールバックとしてのみ読み取られ、gateway へ旧名のまま渡されません。
 
 ### ローカル HTTPS (TLS)
 
-`make setup-tls`（Windows）で mkcert による証明書生成と `.env` の自動構成（`MCP_GATEWAY_PUBLIC_URL` / TLS 証明書パス / `NODE_EXTRA_CA_CERTS`）を行い、gateway を HTTPS で公開できます。
+`mcp-docker setup-tls`（Windows）で mkcert による証明書生成と `.env` の自動構成（`MCP_GATEWAY_PUBLIC_URL` / TLS 証明書パス / `NODE_EXTRA_CA_CERTS`）を行い、gateway を HTTPS で公開できます。
 
-切替後は **GitHub App の Homepage URL / Callback URL の更新（GitHub Web UI での手作業）** と `make restart-gateway` / `make register-all` が必要です。手順は [docs/github-app-setup.md](docs/github-app-setup.md) を参照してください。
+切替後は **GitHub App の Homepage URL / Callback URL の更新（GitHub Web UI での手作業）** と `mcp-docker restart` / `mcp-docker register --agent all --yes` が必要です。手順は [docs/github-app-setup.md](docs/github-app-setup.md) を参照してください。
 
 
 ## CLI 統合
@@ -101,31 +104,31 @@ CLI 登録に対応しているエージェント（Claude CLI / GitHub Copilot 
 MCP `2026-07-28` 未対応の agy から modern upstream に接続する場合は、既定無効の `GATEWAY_LEGACY_ADAPTER_ENABLED` を使用します。有効化の前提・登録・撤去手順は [agy 向け過渡期アダプタ](docs/agy-legacy-adapter.md) を参照してください。
 
 ```bash
-# 事前に make start-gateway で mcp-gateway を起動
-make build-go
+# 事前に mcp-docker start で mcp-gateway を起動
 
 # 対話的に agent / MCP サーバーを選択（TTY 環境）
-make register
+mcp-docker register
 
-make register-claude       REGISTER_FLAGS=--yes
-make register-copilot      REGISTER_FLAGS=--yes
-make register-codex        REGISTER_FLAGS=--yes
-make register-antigravity  REGISTER_FLAGS=--yes
+# 個別の CLI へ登録
+mcp-docker register --agent claude      --yes
+mcp-docker register --agent copilot     --yes
+mcp-docker register --agent codex       --yes
+mcp-docker register --agent antigravity --yes
 
 # 4 種類まとめて登録
-make register-all          REGISTER_FLAGS=--yes
+mcp-docker register --agent all         --yes
 ```
 
-`make register` は引数なしで `mcp-docker register` を呼び出し、TTY であれば agent と MCP サーバーを番号入力で複数選択できます。`--interactive`, `--agent`, `--server`, `--profile`, `--yes`, `--dry-run` のいずれかを `REGISTER_FLAGS` で渡した場合は **暗黙的な対話モードには入らず**、従来通りフラグの内容に従って実行します（`--interactive` 明示時はそのまま対話モードに入ります）。
+`mcp-docker register` を引数なしで実行すると、TTY であれば agent と MCP サーバーを番号入力で複数選択できます。`--interactive`, `--agent`, `--server`, `--profile`, `--yes`, `--dry-run` のいずれかを渡した場合は **暗黙的な対話モードには入らず**、フラグの内容に従って実行します（`--interactive` 明示時はそのまま対話モードに入ります）。`.env` の `MCP_GATEWAY_PUBLIC_URL` / `MCP_GATEWAY_BASE_URL` / `MCP_GATEWAY_PORT` も実環境変数のフォールバックとして参照されます（`--env-file` で明示指定可）。
 
 ```bash
 # 例: claude と antigravity に review-raven / thread-owl だけ登録（非対話）
-make register REGISTER_FLAGS="--agent claude,antigravity --server review-raven,thread-owl --yes"
+mcp-docker register --agent claude,antigravity --server review-raven,thread-owl --yes
 ```
 
 #### 登録プロファイル（agent ごとに登録するサーバーを宣言する）
 
-MCP サーバーは、登録数が増えるほど攻撃面が広がり、tool 定義を常時ロードする CLI ではコンテキストも消費します。役割（reviewer / reviewed など）ごとに、必要な MCP だけを載せるために、[`config/mcp-profiles.yml`](config/mcp-profiles.yml) で、agent ごとに登録するサーバーを宣言できます。手作業で外した登録が、次の `make register-all` で戻ることもなくなります。
+MCP サーバーは、登録数が増えるほど攻撃面が広がり、tool 定義を常時ロードする CLI ではコンテキストも消費します。役割（reviewer / reviewed など）ごとに、必要な MCP だけを載せるために、[`config/mcp-profiles.yml`](config/mcp-profiles.yml) で、agent ごとに登録するサーバーを宣言できます。手作業で外した登録が、次の `mcp-docker register --agent all --yes` で戻ることもなくなります。
 
 ```yaml
 version: 1
@@ -140,7 +143,7 @@ agents:
 
 | 場面 | 動作 |
 |---|---|
-| `--server` を指定しない（`make register-all` など） | 宣言のある agent には、**宣言されたサーバーだけ**を登録する。宣言のない agent は、従来どおり定義の全サーバー |
+| `--server` を指定しない（`mcp-docker register --agent all --yes` など） | 宣言のある agent には、**宣言されたサーバーだけ**を登録する。宣言のない agent は、従来どおり定義の全サーバー |
 | `--server` を指定する、または対話モードで選ぶ | その指定が優先され、プロファイルは使わない（全 agent に同じサーバーを登録する） |
 | プロファイルのファイルが無い | 従来どおり（全 agent × 全サーバー）。`--profile <path>` で明示したファイルが無い場合はエラー |
 | 定義にない名前、不明な agent 名、形式の誤り | 登録や prune の前に、エラーで止まる（誤記で、意図しない登録や削除をしないため） |
@@ -149,31 +152,29 @@ agents:
 
 ```bash
 # プロファイルどおりの登録計画を確認（実行しない）
-make register-all REGISTER_FLAGS="--dry-run"
+mcp-docker register --agent all --dry-run
 ```
 
 #### stale エントリの削除（prune）
 
-route の削除や `${VAR:+...}` の変数未設定スキップなどで定義ファイル（compose/external）から外れたエントリは、登録だけでは agent 設定に残り続けます。`--prune` を指定すると、**gateway 配下（`http://127.0.0.1:<port>/...`）の URL を持ち、かつ定義ファイル（compose/external）に含まれない**既存登録を削除候補として提示・削除します。なお、`--server` で特定のサーバーのみに絞り込んで登録を実行した場合でも、定義ファイルに存在するサーバーであれば削除候補にはなりません（誤削除を防ぐための安全側の設計です）。gateway 配下以外の URL や URL を特定できないエントリ（mcp-docker 管理外の可能性があるもの）は候補に含めません。
+route の削除や `${VAR:+...}` の変数未設定スキップなどで定義ファイル（compose/external）から外れたエントリは、登録だけでは agent 設定に残り続けます。`--prune` を指定すると、**gateway 配下（`http://127.0.0.1:<port>/...` または `MCP_GATEWAY_PUBLIC_URL` 配下）の URL を持ち、かつ定義ファイル（compose/external）に含まれない**既存登録を削除候補として提示・削除します。なお、`--server` で特定のサーバーのみに絞り込んで登録を実行した場合でも、定義ファイルに存在するサーバーであれば削除候補にはなりません（誤削除を防ぐための安全側の設計です）。gateway 配下以外の URL や URL を特定できないエントリ（mcp-docker 管理外の可能性があるもの）は候補に含めません。
 
 **プロファイルに宣言された agent** では、`--prune` の候補が広がります。**gateway 配下で、プロファイルにない登録**（定義にはあるが、その agent には載せないと宣言したサーバーを含む）も、削除候補になります。今回の実行で登録するサーバー（`--server` の指定）は、同じ実行の prune で消しません。宣言のない agent と、プロファイルが無い場合は、従来どおりです。gateway 配下ではない登録（stdio のサーバー、claude.ai のコネクタ、他の URL）は、どの場合も削除せず、`--dry-run` で「管理対象外の登録」として**名前だけ**一覧します（URL は、認証情報を含み得るため、表示しません）。
 
 ```bash
 # 候補の確認だけ（削除しない）
-make register REGISTER_FLAGS="--agent claude --dry-run --prune"
+mcp-docker register --agent claude --dry-run --prune
 
 # 候補一覧を表示し y/N 確認のうえ削除
-make register REGISTER_FLAGS="--agent claude --prune"
+mcp-docker register --agent claude --prune
 
 # 確認なしで削除（自動化向け）
-make register REGISTER_FLAGS="--agent all --yes --prune"
+mcp-docker register --agent all --yes --prune
 ```
 
-対話モード（`make register`）では `--prune` の指定がなくても、登録後に削除候補があれば番号選択で提示します。既定（Enter）は「削除しない」で、削除実行前には必ず対象一覧つきの最終確認が入ります。
+対話モード（`mcp-docker register`）では `--prune` の指定がなくても、登録後に削除候補があれば番号選択で提示します。既定（Enter）は「削除しない」で、削除実行前には必ず対象一覧つきの最終確認が入ります。
 
-Makefile 経由のビルド成果物は OS に合わせて決まります。Windows (`OS=Windows_NT`) では `bin/mcp-docker.exe` を生成し、`register-*` も `.exe` 付きのバイナリを実行します。Linux/macOS では従来通り `bin/mcp-docker` です。
-
-Makefile を使わず Go ツールチェーンから直接ビルド・実行する場合：
+リポジトリから直接ビルド・実行する場合：
 
 ```bash
 # Linux/macOS/Git Bash
@@ -217,7 +218,7 @@ mcp-docker register --agent all --yes
 - `docker-compose.yml` の `mcp-gateway.environment.ROUTE_*`
 - `config/mcp-external.yml` の外部 MCP サーバー定義
 
-`ROUTE_THREAD_OWL` は `thread-owl`、`ROUTE_REVIEW_RAVEN` は `review-raven` のようにサーバー名へ変換されます。`REGISTER_FLAGS=--yes` を外すと、検出した名前を対話的に変更できます。
+`ROUTE_THREAD_OWL` は `thread-owl`、`ROUTE_REVIEW_RAVEN` は `review-raven` のようにサーバー名へ変換されます。`--yes` を外すと、検出した名前を対話的に変更できます。
 
 ### skill の配置（`mcp-docker skill`）
 
@@ -232,19 +233,19 @@ mcp-docker register --agent all --yes
 
 ```bash
 # 収蔵している skill の一覧
-make skill-list
+mcp-docker skill list
 
 # 配置計画の確認（何も書き込まない）
-make skill-install SKILL_FLAGS=--dry-run
+mcp-docker skill install --dry-run
 
 # 全クライアントへ配置（冪等・再実行可）
-make skill-install SKILL_FLAGS=--yes
+mcp-docker skill install --yes
 
 # 配置済みが最新かどうかの確認
-make skill-status
+mcp-docker skill status
 
 # 対象を絞る
-make skill-install SKILL_FLAGS="--agent claude,codex --skill thread-owl-pr-reviewer --yes"
+mcp-docker skill install --agent claude,codex --skill thread-owl-pr-reviewer --yes
 ```
 
 配置先には `.mcp-docker-skill.json`（source ハッシュ・配置時の mcp-docker バージョン・カタログ revision・配置日時）を書き出します。`mcp-docker skill status` はこれと skill 本体のハッシュ・revision を突き合わせ、次のいずれかを報告します。
@@ -280,7 +281,7 @@ make skill-install SKILL_FLAGS="--agent claude,codex --skill thread-owl-pr-revie
 - `skill uninstall`: マニフェスト記録ファイルのみを削除し、ユーザーファイルが残る場合はディレクトリごと残します。ディレクトリごと削除するには `--force` を指定してください
 - `skill uninstall` は既定では `管理外` の配置を削除しません（`--force` が必要）
 
-skill 本体を変更する場合は `skills/<name>/SKILL.md` を編集し、`skills/catalog.json` の revision を上げてから、`make skill-install SKILL_FLAGS=--yes` で再配置してください。
+skill 本体を変更する場合は `skills/<name>/SKILL.md` を編集し、`skills/catalog.json` の revision を上げてから、`mcp-docker skill install --yes` で再配置してください。
 
 #### reviewed-side 完了記録の検証
 
@@ -322,43 +323,33 @@ mcp-docker instruction repair --yes
 
 ## サービス操作
 
-### Makefile コマンド
+### `mcp-docker` CLI コマンド
 
 | コマンド | 説明 |
 |---|---|
-| `make start-gateway` | 全サービス起動（推奨） |
-| `make stop` / `make stop-gateway` | 全サービス停止 |
-| `make restart` / `make restart-gateway` | 再起動（stop → start） |
-| `make status` / `make status-gateway` | 全コンテナ状態一覧 |
-| `make logs` / `make logs-gateway` | mcp-gateway ログ表示 |
-| `make pull` / `make pull-gateway` | 全イメージ更新 |
-| `make pull-main` | mcp-gateway / review-raven / thread-owl の `:main` イメージを取得 |
-| `make start-main` | `make pull-main` で取得済みの開発版イメージで全サービス起動（pull なし） |
-| `make restart-main` | `make pull-main` で取得済みの開発版イメージで全サービス再起動（pull なし） |
-| `make health-check` | サービスのヘルスチェック |
-| `make mcp-conformance` | thread-owl / review-raven route の MCP `2026-07-28` conformance 検証 |
-| `make mcp-conformance-thread-owl` | thread-owl の discovery / resource / subscription ack 検証 |
-| `make mcp-conformance-review-raven` | review-raven の discovery / stateless tool 検証 |
-| `make register` | 対話的に IDE/CLI と MCP サーバーを選択して登録 |
-| `make register-claude` | Claude CLI に MCP サーバーを登録 |
-| `make register-copilot` | GitHub Copilot CLI に MCP サーバーを登録 |
-| `make register-codex` | Codex CLI に MCP サーバーを登録 |
-| `make register-antigravity` | Antigravity CLI に MCP サーバーを登録 |
-| `make register-all` | Claude / Copilot / Codex / Antigravity CLI に MCP サーバーを登録 |
-| `make skill-list` | 収蔵している skill の一覧を表示 |
-| `make skill-status` | 各 CLI に配置済みの skill が最新かを確認 |
-| `make skill-install` | Claude / Copilot / Codex / Antigravity CLI に skill を配置 |
-| `make skill-uninstall` | 配置済みの skill を各 CLI から削除 |
-| `make instruction-configure` | ユーザー管理の instruction source を設定（`INSTRUCTION_FLAGS` で `--source` を指定） |
-| `make instruction-status` | 各 CLI の instruction source リンク状態を確認 |
-| `make instruction-link` | 各 CLI の instruction 入口へ source をリンク |
-| `make instruction-repair` | instruction 入口の不一致をバックアップして修復 |
-| `make lint` | シェルスクリプト Lint |
-| `make test-go` | Go CLI テスト |
-| `make test-shell` | シェルスクリプトテスト（BATS） |
-| `make clean` | キャッシュ削除 |
-| `make clean-docker` | Docker リソースクリーンアップ |
-| `make clean-all` | 全クリーンアップ |
+| `mcp-docker check-config [--main]` | 資格情報と Compose 定義を検証（秘密値を表示しない） |
+| `mcp-docker start [--main]` | 全サービス起動（`--main` は取得済み開発版イメージを pull なしで起動） |
+| `mcp-docker stop` | 全サービス停止（旧構成の孤立コンテナ・非アクティブ profile 含む） |
+| `mcp-docker restart [--main]` | 事前検証後に停止・再起動 |
+| `mcp-docker pull [--main]` | 全サービスイメージ取得（`--main` は `:main` イメージ取得） |
+| `mcp-docker rotate-secret [--main]` | 事前検証後に停止し、`config.yaml` のみ削除（`tokens.db` 保持）して再起動 |
+| `mcp-docker setup-tls` | Windows ホスト上に TLS 証明書と CA をセットアップし、`.env` を更新 |
+| `mcp-docker conformance --all` | thread-owl / review-raven route の MCP `2026-07-28` conformance 一括検証 |
+| `mcp-docker register` | 対話的またはフラグ指定で IDE/CLI へ MCP サーバーを登録 |
+| `mcp-docker skill <list\|status\|install\|uninstall>` | 収蔵 skill の一覧・状態確認・各 CLI への配置・削除 |
+| `mcp-docker instruction <configure\|status\|link\|repair>` | ユーザー管理 instruction source の設定・リンク配置・状態確認・修復 |
+| `mcp-docker reviewgate validate` | reviewed-side 完了記録のローカル契約検証 |
+
+コンテナ状態確認・ログ閲覧・開発用コマンドは標準ツールを直接実行します：
+
+| コマンド | 説明 |
+|---|---|
+| `docker compose ps` | 全コンテナ状態一覧 |
+| `docker compose logs -f mcp-gateway` | mcp-gateway ログ表示 |
+| `go test ./...` | Go CLI テスト |
+| `golangci-lint run ./...` | Go 静的解析 |
+| `bash scripts/lint-shell.sh` | シェルスクリプト Lint（shellcheck） |
+| `bats tests/shell/*.bats` | シェルスクリプトテスト（BATS） |
 
 ### HTTP エンドポイント
 
@@ -371,10 +362,7 @@ mcp-docker instruction repair --yes
 疎通確認：
 
 ```bash
-make health-check
-# 対象サービスを切り替える場合
-make health-check SERVICE=review-raven
-# または
+docker compose ps
 curl -i http://127.0.0.1:8080/health
 ```
 
@@ -383,7 +371,7 @@ MCP `2026-07-28` の protocol negotiation と実 route を検証する場合は�
 
 ```powershell
 $env:MCP_E2E_BEARER_TOKEN = "<gateway-issued bearer token>"
-make mcp-conformance
+mcp-docker conformance --all
 ```
 
 legacy `initialize` の拒否、subscription notification、resource-bridge-cli / squirrel-notifier の
@@ -393,8 +381,7 @@ legacy `initialize` の拒否、subscription notification、resource-bridge-cli 
 
 ```bash
 # .env または環境変数で設定
-MCP_GATEWAY_PORT=18080
-make start-gateway
+MCP_GATEWAY_PORT=18080 mcp-docker start
 ```
 
 ## Cloudflare Remote MCP（直接接続）
@@ -436,7 +423,7 @@ servers:
 | `THREAD_OWL_IMAGE` | `ghcr.io/scottlz0310/thread-owl:latest` | thread-owl イメージ |
 
 ```bash
-REVIEW_RAVEN_IMAGE=ghcr.io/scottlz0310/review-raven:v0.12.0 make start-gateway
+REVIEW_RAVEN_IMAGE=ghcr.io/scottlz0310/review-raven:v0.12.0 mcp-docker start
 ```
 
 ## トラブルシューティング
@@ -444,14 +431,14 @@ REVIEW_RAVEN_IMAGE=ghcr.io/scottlz0310/review-raven:v0.12.0 make start-gateway
 ### コンテナが起動しない
 
 ```bash
-make status        # コンテナ状態確認
-make logs-gateway  # mcp-gateway ログ
+docker compose ps                # コンテナ状態確認
+docker compose logs mcp-gateway  # mcp-gateway ログ
 ```
 
 
 ### CLI から接続できない
 
-1. mcp-gateway が起動しているか確認（`make status-gateway`）
+1. mcp-gateway が起動しているか確認（`docker compose ps`）
 2. ポート確認（デフォルト 8080）
 3. CLI の MCP サーバー設定 URL が `http://127.0.0.1:8080/mcp/review-raven` 等になっているか確認
 4. OAuth フローが完了しているか確認（ブラウザで `http://127.0.0.1:8080/health` にアクセス可能か）
@@ -462,13 +449,13 @@ make logs-gateway  # mcp-gateway ログ
 
 ### 撤去した github-mcp の残り
 
-`github-mcp` を撤去する前のスタックには、`mcp-github` コンテナと `mcp-docker_github-mcp-cache` ボリュームが残ることがある。コンテナは `make start-gateway`（`--remove-orphans`）で除去される。ボリュームは次で手動削除する：
+`github-mcp` を撤去する前のスタックには、`mcp-github` コンテナと `mcp-docker_github-mcp-cache` ボリュームが残ることがある。コンテナは `mcp-docker start`（`--remove-orphans`）で除去される。ボリュームは次で手動削除する：
 
 ```bash
 docker volume rm mcp-docker_github-mcp-cache
 ```
 
-ヘルスチェックは `make health-check` で行ってください。Windows では Makefile が Git for Windows の Bash を解決して実行します。
+コンテナと実 route の疎通確認には `docker compose ps` および `mcp-docker conformance --all` を使用してください。
 
 ### mcp-gateway トークンストア / 監査ログボリューム（`mcp-gateway-data`）
 
@@ -509,30 +496,36 @@ docker compose up -d
 ```
 Mcp-Docker/
 ├── cmd/
-│   └── mcp-docker/             # CLI 登録オーケストレータ
+│   └── mcp-docker/             # CLI エントリポイント（スタック運用・登録・skill・instruction・conformance）
 ├── internal/
 │   ├── compose/                # docker-compose.yml の ROUTE_* 抽出
 │   ├── conformance/            # MCP 2026-07-28 実route検証
 │   ├── external/               # config/mcp-external.yml 読み込み
-│   ├── register/               # Claude / Copilot / Codex adapter
-│   └── skill/                  # skill カタログと各 CLI への配置
+│   ├── instruction/            # instruction source リンク管理
+│   ├── profile/                # config/mcp-profiles.yml 解析
+│   ├── register/               # Claude / Copilot / Codex / Antigravity adapter
+│   ├── reviewgate/             # reviewed-side 完了記録の契約検証
+│   ├── skill/                  # skill カタログと各 CLI への配置
+│   └── stack/                  # 安全な .env ローダー・スタック運用・rotate-secret・setup-tls
 ├── skills/                     # skill の収蔵先（バイナリへ埋め込み）
 │   ├── review-raven-thread-owl-cycle/
 │   └── thread-owl-pr-reviewer/
 ├── docker-compose.yml          # メインの Compose 定義
-├── Makefile                    # 操作コマンド集
 ├── config/
 │   ├── mcp-external.yml        # 外部 MCP サーバー定義
+│   └── mcp-profiles.yml        # agent ごとの登録プロファイル
 ├── scripts/
-│   ├── health-check.sh         # ヘルスチェック
-│   ├── lint-shell.sh           # シェルスクリプト Lint（make lint-shell）
-│   └── verify-mcp-endpoint.js  # MCP エンドポイント疎通確認
+│   ├── setup-tls.ps1           # Windows ローカル HTTPS (TLS) セットアップ
+│   ├── check-skill-revision.sh # skill revision 更新チェック（CI）
+│   ├── lint-shell.sh           # シェルスクリプト Lint（shellcheck）
+│   └── verify-release-assets.sh # リリース成果物検証（CI）
 ├── docs/
 │   ├── SECURITY_PATCHES.md     # セキュリティ対応履歴
 │   ├── e2e-runbook-mcp-docker-cli.md  # CLI E2E 確認手順
 │   ├── mcp-2026-07-28-conformance.md   # 横断protocol conformance手順
 │   └── archives/               # 旧設計メモ・検証ログ
 ├── tests/
+│   ├── powershell/             # Pester テスト
 │   └── shell/                  # BATS シェルテスト
 ```
 

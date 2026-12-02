@@ -9,7 +9,7 @@
 | 項目 | 確認コマンド |
 |------|------------|
 | `mcp-docker` バイナリ（ビルド済み） | Linux/macOS: `./bin/mcp-docker --version`<br>Windows: `.\bin\mcp-docker.exe --version` |
-| Docker Compose スタック起動済み | `make status` |
+| Docker Compose スタック起動済み | `docker compose ps` |
 | 確認したい CLI のインストール | 各セクション参照 |
 
 > **登録されるサーバーについて**: 現行の標準 Compose には `review-raven` と `thread-owl` の 2 route のみが定義されている（`github-mcp` は #436、`playwright-mcp` は #456 で撤去済み）。以降の記述にある `github` / `playwright` は撤去前の履歴例であり、現行構成では `review-raven`・`thread-owl` と読み替える。`--server` を指定しない場合の agent ごとの登録先は、`config/mcp-profiles.yml` の宣言に従う。
@@ -19,25 +19,13 @@
 ## ステップ 0: バイナリビルド
 
 ```bash
-# リポジトリルートで実行
-make build-go
-```
-
-Makefile 経由では OS に応じて成果物名が変わる。
-
-- Linux/macOS: `./bin/mcp-docker`
-- Windows (`OS=Windows_NT`): `.\bin\mcp-docker.exe`
-
-Makefile を使わず直接ビルドする場合：
-
-```bash
 # Linux/macOS/Git Bash
-go build -trimpath -ldflags="-X main.version=2.9.1" -o ./bin/mcp-docker ./cmd/mcp-docker
+go build -trimpath -o ./bin/mcp-docker ./cmd/mcp-docker
 ```
 
 ```powershell
 # Windows PowerShell/cmd.exe
-go build -trimpath -ldflags="-X main.version=2.9.1" -o .\bin\mcp-docker.exe .\cmd\mcp-docker
+go build -trimpath -o .\bin\mcp-docker.exe .\cmd\mcp-docker
 ```
 
 Linux/macOS または Git Bash で確認する場合：
@@ -56,11 +44,11 @@ Windows のネイティブシェルで確認する場合：
 
 以降の `./bin/mcp-docker` は Linux/macOS または Git Bash 向けの表記。Windows の PowerShell/cmd.exe では `.\bin\mcp-docker.exe` に読み替える。
 
-Makefile 経由の登録ターゲットを確認する場合：
+dry-run で登録対象を確認する場合：
 
 ```powershell
-make register-all REGISTER_FLAGS=--dry-run
-make register-claude REGISTER_FLAGS=--dry-run
+.\bin\mcp-docker.exe register --agent all --dry-run
+.\bin\mcp-docker.exe register --agent claude --dry-run
 ```
 
 **期待出力（バージョン）:**

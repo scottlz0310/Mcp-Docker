@@ -4,7 +4,7 @@
 !.env.template
 !.env.ci
 
-# TLS certificates (make setup-tls)
+# TLS certificates (mcp-docker setup-tls)
 config/certs/*
 !config/certs/.gitkeep
 

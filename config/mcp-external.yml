@@ -15,7 +15,7 @@ servers: []
 #
 # 有効化手順:
 #   1. 下記コメントを解除
-#   2. make register-antigravity（または make register-all）を実行
+#   2. mcp-docker register --agent antigravity --yes（または --agent all --yes）を実行
 #
 # ⚠ tokenEnv を含むエントリは Claude / Copilot / Antigravity CLI では登録がスキップされます
 #   （シークレットをヘッダーとして保存しない設計のため）。
