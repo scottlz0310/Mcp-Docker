@@ -200,24 +200,17 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) error {
 	if err := m.checkConfigWithEnv(ctx, env, opts.Main); err != nil {
 		return err
 	}
-	return m.startAfterCheck(ctx, env, opts)
+	overrides, err := m.resolveStartOverrides(ctx, env, opts)
+	if err != nil {
+		return err
+	}
+	return m.startResolved(ctx, env, opts, overrides)
 }
 
-func (m *Manager) startAfterCheck(ctx context.Context, env *ResolvedEnv, opts StartOptions) error {
-	services := []string{"review-raven", "thread-owl", "mcp-gateway"}
-	if env.PlaywrightEnabled() {
-		services = append(services, "playwright-mcp")
-	}
-
+func (m *Manager) resolveStartOverrides(ctx context.Context, env *ResolvedEnv, opts StartOptions) (map[string]string, error) {
 	if !opts.Main {
-		args := append([]string{"compose", "up", "-d", "--remove-orphans"}, services...)
-		if err := m.runDocker(ctx, env.ProcessEnv(nil), args...); err != nil {
-			return fmt.Errorf("サービスの起動に失敗しました: %w", err)
-		}
-		fmt.Fprintf(m.stdout(), "mcp-gateway を起動しました: %s\n", env.GatewayEndpointURL())
-		return nil
+		return nil, nil
 	}
-
 	imgs := env.MainImages()
 	overrides := map[string]string{
 		"GITHUB_MCP_GATEWAY_IMAGE": imgs.Gateway,
@@ -227,9 +220,26 @@ func (m *Manager) startAfterCheck(ctx context.Context, env *ResolvedEnv, opts St
 	if env.PlaywrightEnabled() {
 		selected, err := m.selectPlaywrightMainImage(ctx, env, imgs.PlaywrightMain, imgs.PlaywrightFallback)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		overrides["PLAYWRIGHT_MCP_IMAGE"] = selected
+	}
+	return overrides, nil
+}
+
+func (m *Manager) startResolved(ctx context.Context, env *ResolvedEnv, opts StartOptions, overrides map[string]string) error {
+	services := []string{"review-raven", "thread-owl", "mcp-gateway"}
+	if env.PlaywrightEnabled() {
+		services = append(services, "playwright-mcp")
+	}
+
+	if !opts.Main {
+		args := append([]string{"compose", "up", "-d", "--remove-orphans"}, services...)
+		if err := m.runDocker(ctx, env.ProcessEnv(overrides), args...); err != nil {
+			return fmt.Errorf("サービスの起動に失敗しました: %w", err)
+		}
+		fmt.Fprintf(m.stdout(), "mcp-gateway を起動しました: %s\n", env.GatewayEndpointURL())
+		return nil
 	}
 
 	args := append([]string{"compose", "up", "-d", "--pull", "never", "--remove-orphans"}, services...)
@@ -257,8 +267,8 @@ func (m *Manager) stopWithEnv(ctx context.Context, env *ResolvedEnv) error {
 	return nil
 }
 
-// Restart は設定検証成功後に全サービスを停止・再起動する。
-// 不正な設定で稼働中コンテナを停止しないよう、必ず検証を先行させる。
+// Restart は設定検証および起動イメージ解決の成功後に全サービスを停止・再起動する。
+// 不正な設定やローカルイメージ欠落時に稼働中コンテナを停止しないよう、必ず停止前に検証を完了させる。
 func (m *Manager) Restart(ctx context.Context, opts StartOptions) error {
 	env, err := m.resolveEnv()
 	if err != nil {
@@ -267,10 +277,14 @@ func (m *Manager) Restart(ctx context.Context, opts StartOptions) error {
 	if err := m.checkConfigWithEnv(ctx, env, opts.Main); err != nil {
 		return err
 	}
+	overrides, err := m.resolveStartOverrides(ctx, env, opts)
+	if err != nil {
+		return err
+	}
 	if err := m.stopWithEnv(ctx, env); err != nil {
 		return err
 	}
-	return m.startAfterCheck(ctx, env, opts)
+	return m.startResolved(ctx, env, opts, overrides)
 }
 
 // Pull は設定検証後に全対象サービスの Docker イメージを取得する。

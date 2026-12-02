@@ -129,6 +129,13 @@ func TestResolveEnvPrecedenceAndSecrets(t *testing.T) {
 	if len(composeVals) != 1 || composeVals[0] != DefaultComposeFile {
 		t.Fatalf("COMPOSE_FILE の固定に失敗: %v", composeVals)
 	}
+	// 秘密鍵 2 項目は未設定でも空文字で明示設定され、docker compose の .env 自動補間を遮断する
+	for _, secretKey := range secretProcessOnlyKeys {
+		vals := findEnvValuesFold(procEnv, secretKey)
+		if len(vals) != 1 || vals[0] != "" {
+			t.Fatalf("%s が空文字でマスクされていません: %v", secretKey, vals)
+		}
+	}
 }
 
 func TestResolveEnvOAuthFallbackOrder(t *testing.T) {

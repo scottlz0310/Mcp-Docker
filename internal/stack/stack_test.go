@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -435,5 +436,200 @@ func TestStop(t *testing.T) {
 	}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, []string{"compose", "--profile", "*", "down"}) {
 		t.Fatalf("unexpected calls: %+v", runner.calls)
+	}
+}
+
+func TestRestartMainRejectsMissingPlaywrightImageBeforeStopping(t *testing.T) {
+	t.Run("Playwright イメージ両方欠落時は down も up も呼ばれない", func(t *testing.T) {
+		runner := &fakeRunner{
+			onOutput: func(spec CommandSpec) ([]byte, error) {
+				return []byte("Error: No such image"), errors.New("exit 1")
+			},
+		}
+		mgr := &Manager{
+			WorkDir: t.TempDir(),
+			Environ: validBaseEnviron("PLAYWRIGHT_MCP_ENABLED=1"),
+			Runner:  runner,
+		}
+
+		err := mgr.Restart(context.Background(), StartOptions{Main: true})
+		if err == nil || !strings.Contains(err.Error(), "mcp-docker pull --main") {
+			t.Fatalf("err = %v, want missing image error", err)
+		}
+		for _, call := range runner.calls {
+			joined := strings.Join(call.args, " ")
+			if strings.Contains(joined, "down") || strings.Contains(joined, " up") {
+				t.Fatalf("イメージ欠落時にコンテナ操作が実行されました: %s", joined)
+			}
+		}
+	})
+
+	t.Run("Playwright イメージ存在時は image inspect が down より先に実行される", func(t *testing.T) {
+		runner := &fakeRunner{
+			onOutput: func(spec CommandSpec) ([]byte, error) {
+				return []byte("inspected"), nil
+			},
+		}
+		mgr := &Manager{
+			WorkDir: t.TempDir(),
+			Environ: validBaseEnviron("PLAYWRIGHT_MCP_ENABLED=1"),
+			Runner:  runner,
+		}
+
+		if err := mgr.Restart(context.Background(), StartOptions{Main: true}); err != nil {
+			t.Fatalf("Restart --main failed: %v", err)
+		}
+		if len(runner.calls) != 4 {
+			t.Fatalf("expected 4 calls (config/inspect/down/up), got %d: %+v", len(runner.calls), runner.calls)
+		}
+		if !reflect.DeepEqual(runner.calls[1].args, []string{"image", "inspect", DefaultMainPlaywrightImage}) {
+			t.Fatalf("2 番目の呼び出しが image inspect ではありません: %v", runner.calls[1].args)
+		}
+		if !reflect.DeepEqual(runner.calls[2].args, []string{"compose", "--profile", "*", "down"}) {
+			t.Fatalf("3 番目の呼び出しが down ではありません: %v", runner.calls[2].args)
+		}
+		if got := envValue(runner.calls[3].env, "PLAYWRIGHT_MCP_IMAGE"); got != DefaultMainPlaywrightImage {
+			t.Fatalf("up の PLAYWRIGHT_MCP_IMAGE = %q, want %q", got, DefaultMainPlaywrightImage)
+		}
+	})
+}
+
+func TestPlaywrightImageFromSelectedEnvFilePassedToPullAndStart(t *testing.T) {
+	dir := t.TempDir()
+	// 作業ディレクトリの既定 .env には別タグを置き、--env-file の値が優先されることを検証する
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("PLAYWRIGHT_MCP_ENABLED=1\nPLAYWRIGHT_MCP_IMAGE=other/playwright:stale\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	selectedEnv := filepath.Join(dir, "selected.env")
+	const wantImage = "custom.example/playwright/mcp:v9.9.9"
+	if err := os.WriteFile(selectedEnv, []byte("PLAYWRIGHT_MCP_ENABLED=1\nPLAYWRIGHT_MCP_IMAGE="+wantImage+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("通常 pull に selected.env の PLAYWRIGHT_MCP_IMAGE が渡る", func(t *testing.T) {
+		runner := &fakeRunner{}
+		mgr := &Manager{
+			WorkDir: dir,
+			EnvFile: selectedEnv,
+			Environ: validBaseEnviron(),
+			Runner:  runner,
+		}
+		if err := mgr.Pull(context.Background(), PullOptions{}); err != nil {
+			t.Fatalf("Pull failed: %v", err)
+		}
+		if len(runner.calls) != 2 {
+			t.Fatalf("expected 2 calls, got %d", len(runner.calls))
+		}
+		if got := envValue(runner.calls[1].env, "PLAYWRIGHT_MCP_IMAGE"); got != wantImage {
+			t.Fatalf("pull PLAYWRIGHT_MCP_IMAGE = %q, want %q", got, wantImage)
+		}
+	})
+
+	t.Run("通常 start に selected.env の PLAYWRIGHT_MCP_IMAGE が渡る", func(t *testing.T) {
+		runner := &fakeRunner{}
+		mgr := &Manager{
+			WorkDir: dir,
+			EnvFile: selectedEnv,
+			Environ: validBaseEnviron(),
+			Runner:  runner,
+		}
+		if err := mgr.Start(context.Background(), StartOptions{}); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		if len(runner.calls) != 2 {
+			t.Fatalf("expected 2 calls, got %d", len(runner.calls))
+		}
+		if got := envValue(runner.calls[1].env, "PLAYWRIGHT_MCP_IMAGE"); got != wantImage {
+			t.Fatalf("start PLAYWRIGHT_MCP_IMAGE = %q, want %q", got, wantImage)
+		}
+	})
+}
+
+func TestStopDoesNotInterpolateDotEnvSecretsWithCompose(t *testing.T) {
+	dockerPath, err := exec.LookPath("docker")
+	if err != nil {
+		t.Skip("docker が見つかりません")
+	}
+	if err := exec.Command(dockerPath, "compose", "version").Run(); err != nil {
+		t.Skip("docker compose v2 が利用できません")
+	}
+
+	composeData, err := os.ReadFile(filepath.Join("..", "..", DefaultComposeFile))
+	if err != nil {
+		t.Fatalf("docker-compose.yml の読み込みに失敗: %v", err)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, DefaultComposeFile), composeData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		dotEnvPrivateKey  = "dotenv-only-private-key-must-not-be-used"
+		dotEnvProxySecret = "dotenv-only-proxy-secret-0123456789abcdef0123"
+	)
+	dotEnv := strings.Join([]string{
+		"OAUTH_CLIENT_ID=dummy-client",
+		"OAUTH_CLIENT_SECRET=dummy-secret",
+		"REVIEW_RAVEN_GITHUB_APP_ID=1234",
+		"REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID=5678",
+		"REVIEW_RAVEN_GITHUB_APP_OWNER=scottlz0310",
+		"REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64=" + dotEnvPrivateKey,
+		"REVIEW_RAVEN_PROXY_SECRET=" + dotEnvProxySecret,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(dotEnv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 親プロセス環境から秘密鍵 2 項目を完全に除いた環境を構築する
+	var cleanEnviron []string
+	for _, entry := range os.Environ() {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(k, "REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64") ||
+			strings.EqualFold(k, "REVIEW_RAVEN_PROXY_SECRET") {
+			continue
+		}
+		cleanEnviron = append(cleanEnviron, entry)
+	}
+
+	// 1. docker compose config に ProcessEnv を渡しても .env のダミー秘密鍵が補間されないこと
+	resolved, err := ResolveEnv(cleanEnviron, filepath.Join(dir, ".env"), DefaultComposeFile)
+	if err != nil {
+		t.Fatalf("ResolveEnv: %v", err)
+	}
+	cfgCmd := exec.Command(dockerPath, "compose", "config")
+	cfgCmd.Dir = dir
+	cfgCmd.Env = resolved.ProcessEnv(nil)
+	cfgOut, cfgErr := cfgCmd.CombinedOutput()
+	if cfgErr == nil {
+		t.Fatalf(".env のみの秘密鍵で docker compose config が成功しました:\n%s", string(cfgOut))
+	}
+	if strings.Contains(string(cfgOut), dotEnvPrivateKey) || strings.Contains(string(cfgOut), dotEnvProxySecret) {
+		t.Fatalf(".env のダミー秘密鍵が補間・出力されました:\n%s", string(cfgOut))
+	}
+
+	// 2. Manager.Stop も同様に .env のダミー秘密鍵を使わず必須変数欠落で失敗すること
+	var stdout, stderr bytes.Buffer
+	mgr := &Manager{
+		WorkDir:   dir,
+		DockerBin: dockerPath,
+		Environ:   cleanEnviron,
+		Runner:    ExecRunner{},
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+	}
+	stopErr := mgr.Stop(context.Background())
+	if stopErr == nil {
+		t.Fatalf(".env のみの秘密鍵で Stop が成功しました (stdout=%q stderr=%q)", stdout.String(), stderr.String())
+	}
+	combined := stdout.String() + stderr.String() + stopErr.Error()
+	if strings.Contains(combined, dotEnvPrivateKey) || strings.Contains(combined, dotEnvProxySecret) {
+		t.Fatalf("Stop 出力に .env のダミー秘密鍵が含まれました: %s", combined)
+	}
+	if !strings.Contains(combined, "REVIEW_RAVEN_PROXY_SECRET") && !strings.Contains(combined, "REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64") {
+		t.Fatalf("期待する必須変数欠落エラーではありません: %s", combined)
 	}
 }

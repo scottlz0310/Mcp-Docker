@@ -55,10 +55,17 @@ var exportedKeys = []string{
 	"MCP_GATEWAY_PORT",
 	"MCP_GATEWAY_PUBLIC_URL",
 	"MCP_GATEWAY_BASE_URL",
+	"PLAYWRIGHT_MCP_IMAGE",
 	"PLAYWRIGHT_MCP_ENABLED",
 	"REVIEW_RAVEN_GITHUB_APP_ID",
 	"REVIEW_RAVEN_GITHUB_APP_INSTALLATION_ID",
 	"REVIEW_RAVEN_GITHUB_APP_OWNER",
+}
+
+// secretProcessOnlyKeys は .env からの補間を禁止し、親プロセス環境のみを入力元とする秘密鍵一覧。
+// 親環境に未設定のときは子プロセスへ空文字を明示設定し、docker compose が
+// 作業ディレクトリの .env からこれらのキーを自動補間するのを防ぐ。
+var secretProcessOnlyKeys = []string{
 	"REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64",
 	"REVIEW_RAVEN_PROXY_SECRET",
 }
@@ -225,13 +232,17 @@ func (r *ResolvedEnv) MainImages() MainImages {
 // ProcessEnv は子プロセスへ渡す環境変数スライスを構築する。
 // overrides で渡されたキーは他の解決値より優先して設定される。
 func (r *ResolvedEnv) ProcessEnv(overrides map[string]string) []string {
-	updates := make(map[string]string, len(exportedKeys)+len(overrides)+1)
+	updates := make(map[string]string, len(exportedKeys)+len(secretProcessOnlyKeys)+len(overrides)+1)
 	updates["COMPOSE_FILE"] = r.composeFile
 
 	for _, key := range exportedKeys {
 		if val := r.values[key]; val != "" {
 			updates[key] = val
 		}
+	}
+	// 秘密鍵 2 項目は未設定でも空文字を明示設定し、docker compose の .env 自動補間を遮断する。
+	for _, key := range secretProcessOnlyKeys {
+		updates[key] = r.values[key]
 	}
 	for k, v := range overrides {
 		updates[k] = v
