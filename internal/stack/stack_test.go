@@ -399,6 +399,32 @@ func TestStop(t *testing.T) {
 	}
 }
 
+func TestManagerRejectsMissingExplicitEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "review.env"), []byte("MCP_GATEWAY_PORT=9090\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	runner := &fakeRunner{}
+	mgr := &Manager{
+		WorkDir:         dir,
+		EnvFile:         " review.env",
+		EnvFileExplicit: true,
+		Environ:         validBaseEnviron(),
+		Runner:          runner,
+	}
+	if err := mgr.CheckConfig(context.Background(), CheckOptions{}); err == nil || !strings.Contains(err.Error(), "--env-file") {
+		t.Fatalf("CheckConfig err = %v, want --env-file error", err)
+	}
+	if err := mgr.Stop(context.Background()); err == nil || !strings.Contains(err.Error(), "--env-file") {
+		t.Fatalf("Stop err = %v, want --env-file error", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("明示 env-file 不在時は docker を呼ばないはずです: %+v", runner.calls)
+	}
+}
+
 // minimalDockerEnviron はテスト対象の docker compose 実行に必要な最小限の
 // OS 環境変数だけを親環境から抽出し、資格情報や COMPOSE_PROJECT_NAME 等の継承を防ぐ。
 func minimalDockerEnviron() []string {

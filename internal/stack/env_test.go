@@ -234,10 +234,11 @@ func TestGatewayEndpointURL(t *testing.T) {
 
 func TestValidateExplicitEnvFile(t *testing.T) {
 	dir := t.TempDir()
-	validFile := filepath.Join(dir, "custom.env")
+	validFile := filepath.Join(dir, "review.env")
 	if err := os.WriteFile(validFile, []byte("MCP_GATEWAY_PORT=8080\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Chdir(dir)
 
 	cases := []struct {
 		name    string
@@ -245,7 +246,9 @@ func TestValidateExplicitEnvFile(t *testing.T) {
 		wantErr string
 	}{
 		{name: "存在するファイルは成功", path: validFile},
+		{name: "存在する相対ファイルは成功", path: "review.env"},
 		{name: "空文字はエラー", path: "   ", wantErr: "空でないファイルパス"},
+		{name: "空白付きパスはトリムせず不在エラー", path: " review.env", wantErr: "--env-file の読み込みに失敗"},
 		{name: "存在しないパスはエラー", path: filepath.Join(dir, "missing.env"), wantErr: "--env-file の読み込みに失敗"},
 		{name: "ディレクトリ指定はエラー", path: dir, wantErr: "ディレクトリは指定できません"},
 	}
@@ -263,6 +266,28 @@ func TestValidateExplicitEnvFile(t *testing.T) {
 				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestResolveEnvExplicitRejectsMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "review.env"), []byte("MCP_GATEWAY_PORT=9090\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	if _, err := ResolveEnvExplicit(nil, " review.env", true, ""); err == nil || !strings.Contains(err.Error(), "--env-file") {
+		t.Fatalf("expected --env-file error for leading space path, got %v", err)
+	}
+	if _, err := loadDotEnvFile(filepath.Join(dir, "missing.env"), true); err == nil || !strings.Contains(err.Error(), "--env-file") {
+		t.Fatalf("expected strict loadDotEnvFile error for missing path, got %v", err)
+	}
+	resolved, err := ResolveEnvExplicit(nil, "review.env", true, "")
+	if err != nil {
+		t.Fatalf("ResolveEnvExplicit(review.env): %v", err)
+	}
+	if got := resolved.Get("MCP_GATEWAY_PORT"); got != "9090" {
+		t.Fatalf("MCP_GATEWAY_PORT = %q, want 9090", got)
 	}
 }
 

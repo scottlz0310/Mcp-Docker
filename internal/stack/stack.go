@@ -58,16 +58,17 @@ func (ExecRunner) Output(ctx context.Context, spec CommandSpec) ([]byte, error) 
 
 // Manager は MCP Docker スタックのライフサイクル操作を管理する。
 type Manager struct {
-	WorkDir     string
-	ComposeFile string
-	EnvFile     string
-	DockerBin   string
-	Environ     []string
-	Runner      Runner
-	LookPath    func(string) (string, error)
-	Stdout      io.Writer
-	Stderr      io.Writer
-	Stdin       io.Reader
+	WorkDir         string
+	ComposeFile     string
+	EnvFile         string
+	EnvFileExplicit bool
+	DockerBin       string
+	Environ         []string
+	Runner          Runner
+	LookPath        func(string) (string, error)
+	Stdout          io.Writer
+	Stderr          io.Writer
+	Stdin           io.Reader
 }
 
 // CheckOptions は check-config のオプション。
@@ -123,6 +124,9 @@ func (m *Manager) environ() []string {
 }
 
 func (m *Manager) resolveEnv() (*ResolvedEnv, error) {
+	if m.EnvFileExplicit {
+		return ResolveEnvExplicit(m.environ(), m.EnvFile, true, m.ComposeFile)
+	}
 	envFile := resolveEnvFilePath(m.WorkDir, m.EnvFile)
 	return ResolveEnv(m.environ(), envFile, m.ComposeFile)
 }

@@ -104,27 +104,34 @@ func trimOuterQuotes(s string) string {
 }
 
 // ValidateExplicitEnvFile は明示指定された .env ファイルが存在し、ディレクトリでないことを検証する。
+// パスの前後トリム等は行わず、呼び出し・読み込み時と完全に同一のパス文字列を検査する。
 func ValidateExplicitEnvFile(path string) error {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
+	if strings.TrimSpace(path) == "" {
 		return errors.New("--env-file には空でないファイルパスを指定してください")
 	}
-	info, err := os.Stat(trimmed)
+	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("--env-file の読み込みに失敗しました (%s): %w", trimmed, err)
+		return fmt.Errorf("--env-file の読み込みに失敗しました (%s): %w", path, err)
 	}
 	if info.IsDir() {
-		return fmt.Errorf("--env-file にディレクトリは指定できません (%s)", trimmed)
+		return fmt.Errorf("--env-file にディレクトリは指定できません (%s)", path)
 	}
 	return nil
 }
 
 // LoadDotEnvFile は .env ファイルを読み込む。ファイルが存在しない場合は空マップを返す。
 func LoadDotEnvFile(path string) (map[string]string, error) {
+	return loadDotEnvFile(path, false)
+}
+
+func loadDotEnvFile(path string, required bool) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if !required && errors.Is(err, os.ErrNotExist) {
 			return map[string]string{}, nil
+		}
+		if required {
+			return nil, fmt.Errorf("--env-file の読み込みに失敗しました (%s): %w", path, err)
 		}
 		return nil, fmt.Errorf(".env の読み込みに失敗しました (%s): %w", path, err)
 	}
@@ -135,14 +142,30 @@ func LoadDotEnvFile(path string) (map[string]string, error) {
 // 実環境変数を優先し、許可された設定キーのみ .env でフォールバックする。
 // 秘密鍵・proxy シークレットは .env から読み込まない。
 func ResolveEnv(environ []string, envFile, composeFile string) (*ResolvedEnv, error) {
+	return ResolveEnvExplicit(environ, envFile, false, composeFile)
+}
+
+// ResolveEnvExplicit は親環境変数と .env ファイルから環境を解決する。
+// envFileExplicit が true の場合は検証・読み込みともに envFile を加工せず使用し、
+// ファイル不在やディレクトリ指定時にエラーを返す。
+func ResolveEnvExplicit(environ []string, envFile string, envFileExplicit bool, composeFile string) (*ResolvedEnv, error) {
 	if strings.TrimSpace(composeFile) == "" {
 		composeFile = DefaultComposeFile
 	}
 
 	var dotEnv map[string]string
-	if strings.TrimSpace(envFile) != "" {
+	if envFileExplicit {
+		if err := ValidateExplicitEnvFile(envFile); err != nil {
+			return nil, err
+		}
 		var err error
-		dotEnv, err = LoadDotEnvFile(envFile)
+		dotEnv, err = loadDotEnvFile(envFile, true)
+		if err != nil {
+			return nil, err
+		}
+	} else if strings.TrimSpace(envFile) != "" {
+		var err error
+		dotEnv, err = loadDotEnvFile(envFile, false)
 		if err != nil {
 			return nil, err
 		}

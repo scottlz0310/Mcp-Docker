@@ -51,10 +51,13 @@ dry-run で登録対象を確認する場合：
 .\bin\mcp-docker.exe register --agent claude --dry-run
 ```
 
-**期待出力（バージョン、ローカルビルド時）:**
-```
-mcp-docker dev
-```
+**期待出力（バージョン）:**
+
+チェックアウト状態（Git タグ・ビルド時埋め込み情報）により出力が変わります（空文字やエラーにならず `mcp-docker <バージョン>` が表示されることを確認）：
+
+- タグ情報を持たない状態やビルド情報がない環境でローカルビルドした場合: `mcp-docker dev`
+- Git タグを含む通常の clone で `go build` / `go install` した場合: Go モジュールビルド情報由来の疑似バージョン（例: `mcp-docker 2.46.1-0.20261202061702-7b1ae825e14c`）
+- `-ldflags="-X main.version=<VERSION>"` を指定してビルドした場合や GitHub Release バイナリの場合: 指定したバージョン（例: `mcp-docker 2.46.0`）
 
 **期待出力（ヘルプ）:**
 ```

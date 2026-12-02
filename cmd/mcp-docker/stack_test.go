@@ -382,7 +382,7 @@ func TestRegisterDotEnvURLResolution(t *testing.T) {
 		})
 	}
 
-	t.Run("明示 --env-file が存在しない場合は各サブコマンドでエラーを返す", func(t *testing.T) {
+	t.Run("明示 --env-file が存在しない・空白付きパスなら各サブコマンドでエラーを返す", func(t *testing.T) {
 		dir := t.TempDir()
 		composePath := filepath.Join(dir, "docker-compose.yml")
 		externalPath := filepath.Join(dir, "mcp-external.yml")
@@ -392,7 +392,21 @@ func TestRegisterDotEnvURLResolution(t *testing.T) {
 		if err := os.WriteFile(externalPath, []byte("servers: []\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(dir, "review.env"), []byte("MCP_GATEWAY_PORT=9090\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+
+		origFactory := newStackManager
+		t.Cleanup(func() { newStackManager = origFactory })
+		stackMgrCalled := false
+		newStackManager = func(opts stackCommonFlags, stdout, stderr io.Writer, stdin io.Reader) *stack.Manager {
+			stackMgrCalled = true
+			return origFactory(opts, stdout, stderr, stdin)
+		}
+
 		missingEnv := filepath.Join(dir, "missing.env")
+		spacedEnv := " review.env"
 
 		cases := []struct {
 			name string
@@ -403,6 +417,10 @@ func TestRegisterDotEnvURLResolution(t *testing.T) {
 				args: []string{"register", "--dry-run", "--agent", "claude", "--compose", composePath, "--external", externalPath, "--env-file", missingEnv},
 			},
 			{
+				name: "register --env-file 空白付き不在",
+				args: []string{"register", "--dry-run", "--agent", "claude", "--compose", composePath, "--external", externalPath, "--env-file", spacedEnv},
+			},
+			{
 				name: "register --env-file 空文字",
 				args: []string{"register", "--dry-run", "--agent", "claude", "--compose", composePath, "--external", externalPath, "--env-file", ""},
 			},
@@ -411,16 +429,28 @@ func TestRegisterDotEnvURLResolution(t *testing.T) {
 				args: []string{"conformance", "--all", "--env-file", missingEnv},
 			},
 			{
+				name: "conformance --all --env-file 空白付き不在",
+				args: []string{"conformance", "--all", "--env-file", spacedEnv},
+			},
+			{
 				name: "check-config --env-file 不在",
 				args: []string{"check-config", "--env-file", missingEnv},
 			},
 			{
-				name: "start --env-file 不在",
-				args: []string{"start", "--env-file", missingEnv},
+				name: "check-config --env-file 空白付き不在",
+				args: []string{"check-config", "--env-file", spacedEnv},
+			},
+			{
+				name: "start --env-file 空白付き不在",
+				args: []string{"start", "--env-file", spacedEnv},
 			},
 			{
 				name: "stop --env-file 不在",
 				args: []string{"stop", "--env-file", missingEnv},
+			},
+			{
+				name: "stop --env-file 空白付き不在",
+				args: []string{"stop", "--env-file", spacedEnv},
 			},
 			{
 				name: "restart --env-file 不在",
@@ -438,10 +468,14 @@ func TestRegisterDotEnvURLResolution(t *testing.T) {
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				stackMgrCalled = false
 				var stdout, stderr bytes.Buffer
 				err := run(context.Background(), tc.args, &stdout, &stderr, strings.NewReader(""))
 				if err == nil || !strings.Contains(err.Error(), "--env-file") {
 					t.Fatalf("args=%v: err = %v, want --env-file error", tc.args, err)
+				}
+				if stackMgrCalled {
+					t.Fatalf("args=%v: validation failure should return before creating stack manager", tc.args)
 				}
 			})
 		}
