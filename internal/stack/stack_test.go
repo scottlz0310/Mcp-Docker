@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -545,6 +546,37 @@ func TestPlaywrightImageFromSelectedEnvFilePassedToPullAndStart(t *testing.T) {
 	})
 }
 
+// minimalDockerEnviron はテスト対象の docker compose 実行に必要な最小限の
+// OS 環境変数だけを親環境から抽出し、資格情報や COMPOSE_PROJECT_NAME 等の継承を防ぐ。
+func minimalDockerEnviron() []string {
+	allow := []string{
+		"PATH",
+		"HOME",
+		"USERPROFILE",
+		"TMP",
+		"TEMP",
+		"TMPDIR",
+		"SYSTEMROOT",
+		"WINDIR",
+		"COMSPEC",
+		"PATHEXT",
+		"LOCALAPPDATA",
+		"APPDATA",
+		"ProgramFiles",
+		"ProgramFiles(x86)",
+		"ProgramData",
+		"DOCKER_CLI_PLUGIN_EXTRA_DIRS",
+	}
+	env := make([]string, 0, len(allow)+1)
+	for _, key := range allow {
+		if val, ok := os.LookupEnv(key); ok && val != "" {
+			env = append(env, key+"="+val)
+		}
+	}
+	env = append(env, "COMPOSE_PROJECT_NAME=mcp-docker-test-isolated")
+	return env
+}
+
 func TestStopDoesNotInterpolateDotEnvSecretsWithCompose(t *testing.T) {
 	dockerPath, err := exec.LookPath("docker")
 	if err != nil {
@@ -581,55 +613,49 @@ func TestStopDoesNotInterpolateDotEnvSecretsWithCompose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 親プロセス環境から秘密鍵 2 項目を完全に除いた環境を構築する
-	var cleanEnviron []string
-	for _, entry := range os.Environ() {
-		k, _, ok := strings.Cut(entry, "=")
-		if !ok {
-			continue
-		}
-		if strings.EqualFold(k, "REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64") ||
-			strings.EqualFold(k, "REVIEW_RAVEN_PROXY_SECRET") {
-			continue
-		}
-		cleanEnviron = append(cleanEnviron, entry)
+	// 秘密値・既存の COMPOSE_PROJECT_NAME を一切含まない最小テスト環境のみを渡す
+	isolatedEnv := minimalDockerEnviron()
+
+	// Stop が実際に構築して docker へ渡す引数・環境変数を捕捉し、
+	// 実デーモンへ down を送らず読み取り専用の compose config --quiet で補間結果を検証する。
+	var capturedArgs []string
+	var composeConfigErrOut string
+	stopVerifier := &fakeRunner{
+		onRun: func(spec CommandSpec) error {
+			capturedArgs = append([]string(nil), spec.Args...)
+			cfgCmd := exec.Command(dockerPath, "compose", "config", "--quiet")
+			cfgCmd.Dir = spec.Dir
+			cfgCmd.Env = spec.Env
+			var stderrBuf bytes.Buffer
+			cfgCmd.Stdout = io.Discard
+			cfgCmd.Stderr = &stderrBuf
+			cfgErr := cfgCmd.Run()
+			composeConfigErrOut = stderrBuf.String()
+			return cfgErr
+		},
 	}
 
-	// 1. docker compose config に ProcessEnv を渡しても .env のダミー秘密鍵が補間されないこと
-	resolved, err := ResolveEnv(cleanEnviron, filepath.Join(dir, ".env"), DefaultComposeFile)
-	if err != nil {
-		t.Fatalf("ResolveEnv: %v", err)
-	}
-	cfgCmd := exec.Command(dockerPath, "compose", "config")
-	cfgCmd.Dir = dir
-	cfgCmd.Env = resolved.ProcessEnv(nil)
-	cfgOut, cfgErr := cfgCmd.CombinedOutput()
-	if cfgErr == nil {
-		t.Fatalf(".env のみの秘密鍵で docker compose config が成功しました:\n%s", string(cfgOut))
-	}
-	if strings.Contains(string(cfgOut), dotEnvPrivateKey) || strings.Contains(string(cfgOut), dotEnvProxySecret) {
-		t.Fatalf(".env のダミー秘密鍵が補間・出力されました:\n%s", string(cfgOut))
-	}
-
-	// 2. Manager.Stop も同様に .env のダミー秘密鍵を使わず必須変数欠落で失敗すること
 	var stdout, stderr bytes.Buffer
 	mgr := &Manager{
 		WorkDir:   dir,
 		DockerBin: dockerPath,
-		Environ:   cleanEnviron,
-		Runner:    ExecRunner{},
+		Environ:   isolatedEnv,
+		Runner:    stopVerifier,
 		Stdout:    &stdout,
 		Stderr:    &stderr,
 	}
 	stopErr := mgr.Stop(context.Background())
+	if !reflect.DeepEqual(capturedArgs, []string{"compose", "--profile", "*", "down"}) {
+		t.Fatalf("Stop が渡した引数が想定外です: %v", capturedArgs)
+	}
 	if stopErr == nil {
-		t.Fatalf(".env のみの秘密鍵で Stop が成功しました (stdout=%q stderr=%q)", stdout.String(), stderr.String())
+		t.Fatal(".env のみの秘密鍵で Stop 用の Compose 定義解決が成功しました")
 	}
-	combined := stdout.String() + stderr.String() + stopErr.Error()
-	if strings.Contains(combined, dotEnvPrivateKey) || strings.Contains(combined, dotEnvProxySecret) {
-		t.Fatalf("Stop 出力に .env のダミー秘密鍵が含まれました: %s", combined)
+	if strings.Contains(composeConfigErrOut, dotEnvPrivateKey) || strings.Contains(composeConfigErrOut, dotEnvProxySecret) {
+		t.Fatal("Compose エラー出力に .env のダミー秘密鍵が含まれました")
 	}
-	if !strings.Contains(combined, "REVIEW_RAVEN_PROXY_SECRET") && !strings.Contains(combined, "REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64") {
-		t.Fatalf("期待する必須変数欠落エラーではありません: %s", combined)
+	if !strings.Contains(composeConfigErrOut, "REVIEW_RAVEN_PROXY_SECRET") &&
+		!strings.Contains(composeConfigErrOut, "REVIEW_RAVEN_GITHUB_APP_PRIVATE_KEY_B64") {
+		t.Fatalf("期待する必須変数欠落エラーではありません: %s", composeConfigErrOut)
 	}
 }
